@@ -1,0 +1,5 @@
+# Python 3.10 - 3.12 recommended (TensorFlow does not support the newest Python yet)
+tensorflow>=2.15
+numpy
+scipy
+sounddevice   # only needed for record_samples.py (needs the system "portaudio" package)

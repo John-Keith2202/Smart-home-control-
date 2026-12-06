@@ -1,0 +1,27 @@
+(version 1)
+
+# ---- Mains (220-240 VAC) to low-voltage separation -------------------------------
+# 3.0 mm clearance = reinforced insulation (250 V, overvoltage cat. II)
+# 6.0 mm creepage  > 5.0 mm reinforced (pollution degree 2, material group IIIb)
+(rule "Mains to low voltage clearance"
+  (condition "A.NetClass == 'Mains' && B.NetClass != 'Mains' && B.Type != 'Hole'")
+  (constraint clearance (min 3.0mm)))
+
+(rule "Mains to low voltage creepage"
+  (condition "A.NetClass == 'Mains' && B.NetClass != 'Mains'")
+  (constraint creepage (min 6.0mm)))
+
+# ---- Line / Neutral spacing (functional insulation, 250 V) ------------------------
+(rule "Mains to mains clearance"
+  (condition "A.NetClass == 'Mains' && B.NetClass == 'Mains'")
+  (constraint clearance (min 2.5mm)))
+
+# Screw-terminal pins: spacing fixed by the 5.08 mm pitch part (rated 250 V)
+(rule "Terminal block pin spacing"
+  (condition "(A.memberOfFootprint('J1') && B.memberOfFootprint('J1')) || (A.memberOfFootprint('J2') && B.memberOfFootprint('J2'))")
+  (constraint clearance (min 2.4mm)))
+
+# USB4085 receptacle: 0.85 mm pin pitch with 0.7 mm pads (manufacturer footprint)
+(rule "USB-C receptacle pin field"
+  (condition "A.memberOfFootprint('J4') && B.memberOfFootprint('J4')")
+  (constraint clearance (min 0.14mm)))

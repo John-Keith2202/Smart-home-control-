@@ -1,0 +1,39 @@
+# Demo: root ignore rules. Folders keep their own .gitignore too (1/, IEEE/).
+
+# ---------------------------------------------------------------- secrets
+secrets.h
+.env
+
+# ---------------------------------------------------------------- Python (1/: the .venv alone is ~2.2 GB)
+.venv/
+__pycache__/
+*.pyc
+
+# voice recordings are personal data: never publish them by accident
+*.wav
+1/models/
+
+# ---------------------------------------------------------------- ESP-IDF (group/voice_lights: ~675 MB of generated files)
+build/
+managed_components/
+sdkconfig.old
+
+# ---------------------------------------------------------------- Arduino
+# build output from arduino-cli --output-dir; the shipped binaries in "IEEE Group 1/firmware/binaries" are kept
+*/firmware/*/build/
+
+# ---------------------------------------------------------------- KiCad
+# lock files (KiCad is open or closed uncleanly), automatic backups, local history (its own git repo)
+~*.lck
+*.lck
+_restore_backup_*/
+*-backups/
+.history/
+fp-info-cache
+*.kicad_prl
+
+# ---------------------------------------------------------------- tools and OS
+node_modules/
+.taste-skill/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,896 @@
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "07a03368-69a5-43a9-b80a-9c7eb3e3e1c5")
+	(paper "A4")
+	(title_block
+		(title "Voice-controlled light switch (ESP32-S3)")
+		(date "2026-10-30")
+		(rev "1.0")
+		(company "IEEE Group 1 - Voice Controlled Lighting")
+		(comment 1 "ESP32-S3-WROOM-1-N8R8 + INMP441 + relay + HLK-5M05 220 VAC supply")
+		(comment 2 "Hierarchical design: sub-sheets live in ./schematic/")
+	)
+	(lib_symbols
+		(symbol "Mechanical:MountingHole"
+			(pin_names
+				(offset 1.016)
+			)
+			(exclude_from_sim no)
+			(in_bom no)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "H"
+				(at 0 5.08 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "MountingHole"
+				(at 0 3.175 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Mounting Hole without connection"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "mounting hole"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "MountingHole*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "MountingHole_0_1"
+				(circle
+					(center 0 0)
+					(radius 1.27)
+					(stroke
+						(width 1.27)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+	)
+	(text "USB-C: firmware upload / serial console / bench 5 V supply"
+		(exclude_from_sim no)
+		(at 185.42 69.85 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "0002985c-fdf5-4d5c-9c63-a21264226ecf")
+	)
+	(text "SYSTEM OVERVIEW"
+		(exclude_from_sim no)
+		(at 185.42 45.72 0)
+		(effects
+			(font
+				(size 2 2)
+				(bold yes)
+			)
+			(justify left bottom)
+		)
+		(uuid "019e46c7-eb80-485e-972a-3fca6d333dbe")
+	)
+	(text "ESP32-S3 GPIO8 -> Q1 AO3400A -> K1 coil (lamp ON/OFF)"
+		(exclude_from_sim no)
+		(at 185.42 65.405 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "099d48db-d462-4a6f-9ec8-bb91edf2aa70")
+	)
+	(text "  GPIO19/20 USB D-/D+"
+		(exclude_from_sim no)
+		(at 185.42 109.855 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "146101f0-0022-4463-a5de-770196e5cc64")
+	)
+	(text "HLK-5M05 220V->5V, AMS1117 5V->3.3V"
+		(exclude_from_sim no)
+		(at 27.94 62.23 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "16ff6802-2946-4a98-b27c-8d8029ee845d")
+	)
+	(text "GPIO map"
+		(exclude_from_sim no)
+		(at 185.42 78.74 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "2b503470-72d0-43d1-af67-c7e0d0a53248")
+	)
+	(text "status LED, USB-C + ESD"
+		(exclude_from_sim no)
+		(at 27.94 110.49 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "38246fec-d24c-4b2c-8268-1d5fe93f19ba")
+	)
+	(text "INMP441 I2S microphone"
+		(exclude_from_sim no)
+		(at 109.22 106.68 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "4063d51d-40cc-4784-8d32-4c58676bfc31")
+	)
+	(text "in a closed plastic enclosure and never touch it while it is plugged in."
+		(exclude_from_sim no)
+		(at 25.4 147.32 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+				(bold yes)
+			)
+			(justify left bottom)
+		)
+		(uuid "5769bb74-9fae-493e-86c7-b088a62f486a")
+	)
+	(text "lamp output terminal"
+		(exclude_from_sim no)
+		(at 109.22 62.23 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "654ae411-b787-454f-8e2c-88d985a97d5f")
+	)
+	(text "module header"
+		(exclude_from_sim no)
+		(at 109.22 110.49 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "82fe2b0e-9ad0-441f-b568-579711e333d7")
+	)
+	(text "  GPIO40  I2S_WS   (INMP441 WS)"
+		(exclude_from_sim no)
+		(at 185.42 96.52 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "8b5cde4f-1421-40e2-8b84-d342c875d6df")
+	)
+	(text "AC input, fuses, MOV,"
+		(exclude_from_sim no)
+		(at 27.94 58.42 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "9c26a80b-b93a-4ab2-a4c6-06d09ce60114")
+	)
+	(text "SAFETY: mains voltage on the PCB. Test with an isolation transformer, fit the board"
+		(exclude_from_sim no)
+		(at 25.4 142.24 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+				(bold yes)
+			)
+			(justify left bottom)
+		)
+		(uuid "a4f64004-ddc4-4581-8d79-fd9eb3e862ed")
+	)
+	(text "Mounting holes"
+		(exclude_from_sim no)
+		(at 25.4 162.56 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+				(bold yes)
+			)
+			(justify left bottom)
+		)
+		(uuid "a9d8522b-a802-4481-926d-f6137ce80788")
+	)
+	(text ""
+		(exclude_from_sim no)
+		(at 185.42 74.295 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "b0f7d83e-6f61-45d5-8248-b0b3af75d636")
+	)
+	(text "  GPIO21  STATUS LED (active high)"
+		(exclude_from_sim no)
+		(at 185.42 87.63 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "b53ef2c2-c2e4-4dd8-8872-b97f2392860f")
+	)
+	(text "  GPIO42  I2S_SD   (INMP441 SD)"
+		(exclude_from_sim no)
+		(at 185.42 100.965 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "b8a28df2-9a3f-42d3-9d8d-abfc7b86e6ca")
+	)
+	(text "AO3400A driver, SRD-05VDC relay,"
+		(exclude_from_sim no)
+		(at 109.22 58.42 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "bbe02c1a-e290-4153-a424-9465276cbb29")
+	)
+	(text "220-240 VAC -> J1 -> F1 -> K1 relay -> J2 -> strip light"
+		(exclude_from_sim no)
+		(at 185.42 52.07 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "c5a3fb5a-5c3a-477a-96a4-f4cd9c18774f")
+	)
+	(text "  GPIO8   RELAY_CTRL (active high)"
+		(exclude_from_sim no)
+		(at 185.42 83.185 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "d8491bae-4cd5-4e16-934e-ecfa7e815294")
+	)
+	(text "INMP441 mic (I2S) -> ESP32-S3 wake word + command recognition"
+		(exclude_from_sim no)
+		(at 185.42 60.96 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "d8e385d3-fd2e-4485-803d-26d2f725a6e2")
+	)
+	(text "220-240 VAC -> F2 -> PS1 HLK-5M05 -> +5V -> U2 AMS1117 -> +3V3"
+		(exclude_from_sim no)
+		(at 185.42 56.515 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "e3f5f24a-f958-4af5-9d1a-3898e800529f")
+	)
+	(text "  GPIO0   BOOT button / manual toggle"
+		(exclude_from_sim no)
+		(at 185.42 105.41 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "f36ad193-18a8-4ce3-876f-8e25120e4bf1")
+	)
+	(text "ESP32-S3 module, RESET/BOOT,"
+		(exclude_from_sim no)
+		(at 27.94 106.68 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "f523eb22-4a4d-4f99-926b-54900aef7e29")
+	)
+	(text "  GPIO38  I2S_SCK  (INMP441 SCK)"
+		(exclude_from_sim no)
+		(at 185.42 92.075 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "fbcf13cf-8579-438b-b5f9-843b0a3f44a0")
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 55.88 172.72 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "28dc60fd-8e1b-44ad-bacc-880d6764801f")
+		(property "Reference" "H2"
+			(at 58.42 171.45 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "M3"
+			(at 58.42 173.99 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 55.88 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 55.88 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 55.88 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(instances
+			(project "voice_light"
+				(path "/07a03368-69a5-43a9-b80a-9c7eb3e3e1c5"
+					(reference "H2")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 76.2 172.72 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "9caa8bfa-9bd0-4475-8b13-b7503ca61b02")
+		(property "Reference" "H3"
+			(at 78.74 171.45 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "M3"
+			(at 78.74 173.99 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 76.2 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 76.2 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 76.2 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(instances
+			(project "voice_light"
+				(path "/07a03368-69a5-43a9-b80a-9c7eb3e3e1c5"
+					(reference "H3")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 96.52 172.72 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "c0456fdf-bf56-4eda-a79b-bcd99475dcb0")
+		(property "Reference" "H4"
+			(at 99.06 171.45 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "M3"
+			(at 99.06 173.99 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 96.52 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 96.52 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 96.52 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(instances
+			(project "voice_light"
+				(path "/07a03368-69a5-43a9-b80a-9c7eb3e3e1c5"
+					(reference "H4")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 35.56 172.72 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "dfbd4f62-558a-4497-9e85-3d55176ed45f")
+		(property "Reference" "H1"
+			(at 38.1 171.45 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "M3"
+			(at 38.1 173.99 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 35.56 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 35.56 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 35.56 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(instances
+			(project "voice_light"
+				(path "/07a03368-69a5-43a9-b80a-9c7eb3e3e1c5"
+					(reference "H1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(sheet
+		(at 25.4 93.98)
+		(size 66.04 30.48)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid "809ca236-21a7-4696-90ed-b78217c8464f")
+		(property "Sheetname" "MCU_USB"
+			(at 25.4 93.2684 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "schematic/mcu_usb.kicad_sch"
+			(at 25.4 125.0446 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "voice_light"
+				(path "/07a03368-69a5-43a9-b80a-9c7eb3e3e1c5"
+					(page "4")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 106.68 45.72)
+		(size 66.04 30.48)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid "96f55eaa-58cc-417b-b92f-2eac174a248e")
+		(property "Sheetname" "Relay_Output"
+			(at 106.68 45.0084 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "schematic/relay_output.kicad_sch"
+			(at 106.68 76.7846 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "voice_light"
+				(path "/07a03368-69a5-43a9-b80a-9c7eb3e3e1c5"
+					(page "3")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 106.68 93.98)
+		(size 66.04 30.48)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid "9fdf97de-acaf-45de-95b1-6ed7939e7bc8")
+		(property "Sheetname" "Microphone"
+			(at 106.68 93.2684 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "schematic/microphone.kicad_sch"
+			(at 106.68 125.0446 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "voice_light"
+				(path "/07a03368-69a5-43a9-b80a-9c7eb3e3e1c5"
+					(page "5")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 25.4 45.72)
+		(size 66.04 30.48)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid "f9ffa3a7-1b3b-4e0a-82e2-72db1a1e1e66")
+		(property "Sheetname" "Mains_Power"
+			(at 25.4 45.0084 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "schematic/mains_power.kicad_sch"
+			(at 25.4 76.7846 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "voice_light"
+				(path "/07a03368-69a5-43a9-b80a-9c7eb3e3e1c5"
+					(page "2")
+				)
+			)
+		)
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+	(embedded_fonts no)
+)

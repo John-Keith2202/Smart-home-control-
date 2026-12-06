@@ -1,0 +1,361 @@
+// HomeNode firmware — ESP32 (Arduino core 3.x)
+//
+// One ESP32 per room. It joins your Wi-Fi, reads a temperature/humidity sensor, drives relays and a
+// PWM dimmer, and serves the web app plus a small API on port 80 (full contract in docs/API.md):
+//
+//   GET  /api/state           full state (node, sensors, outputs, comfort band)
+//   GET  /api/history         the last hour of samples, oldest first
+//   POST /api/outputs/<id>    {"on":true} | {"level":40} | both
+//   WS   /ws                  pushes hello/state/telemetry/sample; accepts set/ping/get
+//   /                         the app, from LittleFS (upload the data/ folder)
+//
+// Libraries (Arduino Library Manager):
+//   ESP Async WebServer + Async TCP (both by ESP32Async), ArduinoJson 7 (Benoit Blanchon),
+//   DHT sensor library + Adafruit Unified Sensor (only when SENSOR_TYPE is SENSOR_DHT22).
+
+#include <WiFi.h>
+#include <ESPmDNS.h>
+#include <LittleFS.h>
+#include <AsyncTCP.h>
+#include <ESPAsyncWebServer.h>
+#include <ArduinoJson.h>
+#include "config.h"
+#include "secrets.h"   // copy secrets.example.h → secrets.h
+
+#if ESP_ARDUINO_VERSION_MAJOR < 3
+#error "HomeNode needs the ESP32 Arduino core 3.x (Boards Manager → esp32 by Espressif)."
+#endif
+
+#if SENSOR_TYPE == SENSOR_DHT22
+#include <DHT.h>
+DHT dht(DHT_PIN, DHT22);
+#endif
+
+static const int PROTO = 1;
+
+AsyncWebServer server(80);
+AsyncWebSocket ws("/ws");
+
+String nodeId;
+bool apMode = false;
+
+// ----------------------------------------------------------------- sensor state
+float temperatureC = NAN, humidityPct = NAN;
+bool sensorOk = false;
+
+// ----------------------------------------------------------------- history ring buffer (the last hour)
+float histT[HISTORY_LEN], histH[HISTORY_LEN];
+size_t histHead = 0, histCount = 0;   // histHead = next slot to write
+
+void pushHistory(float t, float h) {
+  histT[histHead] = t;
+  histH[histHead] = h;
+  histHead = (histHead + 1) % HISTORY_LEN;
+  if (histCount < HISTORY_LEN) histCount++;
+}
+
+static float round1(float v) { return roundf(v * 10.0f) / 10.0f; }
+
+// ----------------------------------------------------------------- outputs → pins
+void applyOutput(const Output& o) {
+  if (o.kind == KIND_SWITCH) {
+    bool level = o.on ^ RELAY_ACTIVE_LOW;   // active-low relays switch on at LOW
+    digitalWrite(o.pin, level ? HIGH : LOW);
+  } else {
+    uint32_t maxDuty = (1u << PWM_BITS) - 1;
+    uint32_t duty = o.on ? (uint32_t)o.level * maxDuty / 100 : 0;
+    ledcWrite(o.pin, duty);
+  }
+}
+
+Output* findOutput(const char* id) {
+  if (!id) return nullptr;
+  for (size_t i = 0; i < OUTPUT_COUNT; i++)
+    if (strcmp(OUTPUTS[i].id, id) == 0) return &OUTPUTS[i];
+  return nullptr;
+}
+
+// Same rules as the mock: level 0–100, dimmers only; a level without "on" switches on when > 0.
+// Returns nullptr on success, or an error message.
+const char* applyCommand(Output& o, JsonVariantConst cmd) {
+  bool hasOn = cmd["on"].is<bool>();
+  bool hasLevel = !cmd["level"].isNull();
+  if (!hasOn && !hasLevel) return "send \"on\" or \"level\"";
+  if (hasLevel) {
+    if (o.kind != KIND_DIMMER) return "this output is not a dimmer";
+    int lv = cmd["level"].as<int>();
+    if (lv < 0 || lv > 100) return "level must be 0-100";
+    o.level = lv;
+    if (!hasOn) o.on = lv > 0;
+  }
+  if (hasOn) o.on = cmd["on"].as<bool>();
+  applyOutput(o);
+  Serial.printf("set %s on=%d level=%d\n", o.id, o.on, o.level);
+  return nullptr;
+}
+
+// ----------------------------------------------------------------- JSON builders
+void writeOutput(JsonObject j, const Output& o) {
+  j["id"] = o.id;
+  j["name"] = o.name;
+  j["kind"] = o.kind == KIND_DIMMER ? "dimmer" : "switch";
+  j["pin"] = o.pin;
+  j["on"] = o.on;
+  if (o.kind == KIND_DIMMER) j["level"] = o.level;
+}
+
+void writeSensors(JsonObject s) {
+  s["ok"] = sensorOk;
+  if (!isnan(temperatureC)) s["temperature_c"] = round1(temperatureC);
+  if (!isnan(humidityPct)) s["humidity_pct"] = round1(humidityPct);
+}
+
+void writeState(JsonObject st) {
+  st["proto"] = PROTO;
+  JsonObject n = st["node"].to<JsonObject>();
+  n["id"] = nodeId;
+  n["name"] = NODE_NAME;
+  n["fw"] = FW_VERSION;
+  n["ip"] = apMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
+  if (apMode) n["rssi"] = nullptr; else n["rssi"] = WiFi.RSSI();
+  n["uptime_s"] = millis() / 1000;
+  n["heap_free"] = ESP.getFreeHeap();
+  n["sensor"] = SENSOR_TYPE == SENSOR_DHT22 ? "dht22" : "simulated";
+  writeSensors(st["sensors"].to<JsonObject>());
+  JsonArray outs = st["outputs"].to<JsonArray>();
+  for (size_t i = 0; i < OUTPUT_COUNT; i++) writeOutput(outs.add<JsonObject>(), OUTPUTS[i]);
+  JsonObject c = st["comfort"].to<JsonObject>();
+  c["min_c"] = COMFORT_MIN_C;
+  c["max_c"] = COMFORT_MAX_C;
+}
+
+String stateJson() {
+  JsonDocument doc;
+  writeState(doc.to<JsonObject>());
+  String s; serializeJson(doc, s); return s;
+}
+
+// {"type":"hello"|"state","state":{…}}
+String stateMessage(const char* type) {
+  JsonDocument doc;
+  doc["type"] = type;
+  writeState(doc["state"].to<JsonObject>());
+  String s; serializeJson(doc, s); return s;
+}
+
+void broadcastState() { if (ws.count()) ws.textAll(stateMessage("state")); }
+
+// ----------------------------------------------------------------- WebSocket
+void handleWsMessage(AsyncWebSocketClient* client, uint8_t* data, size_t len) {
+  JsonDocument in;
+  JsonDocument out;
+  if (deserializeJson(in, data, len)) {
+    out["type"] = "error"; out["error"] = "message is not JSON";
+  } else {
+    const char* type = in["type"] | "";
+    if (!strcmp(type, "ping")) {
+      out["type"] = "pong"; out["req"] = in["req"]; out["t"] = in["t"];
+    } else if (!strcmp(type, "get")) {
+      client->text(stateMessage("state"));
+      return;
+    } else if (!strcmp(type, "set")) {
+      out["type"] = "ack"; out["req"] = in["req"];
+      Output* o = findOutput(in["output"].as<const char*>());
+      const char* err = o ? applyCommand(*o, in.as<JsonVariantConst>()) : "no such output";
+      out["ok"] = err == nullptr;
+      if (err) out["error"] = err;
+      else { writeOutput(out["output"].to<JsonObject>(), *o); broadcastState(); }
+    } else {
+      out["type"] = "error"; out["req"] = in["req"]; out["error"] = "unknown type";
+    }
+  }
+  String s; serializeJson(out, s);
+  client->text(s);
+}
+
+void onWsEvent(AsyncWebSocket*, AsyncWebSocketClient* client, AwsEventType type, void* arg, uint8_t* data, size_t len) {
+  if (type == WS_EVT_CONNECT) {
+    Serial.printf("ws #%u connected from %s\n", client->id(), client->remoteIP().toString().c_str());
+    client->text(stateMessage("hello"));
+  } else if (type == WS_EVT_DISCONNECT) {
+    Serial.printf("ws #%u gone\n", client->id());
+  } else if (type == WS_EVT_DATA) {
+    AwsFrameInfo* info = (AwsFrameInfo*)arg;
+    // our messages are small: handle only whole, single-frame text messages
+    if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT) handleWsMessage(client, data, len);
+  }
+}
+
+// ----------------------------------------------------------------- HTTP
+void sendJson(AsyncWebServerRequest* req, int code, const String& body) {
+  AsyncWebServerResponse* res = req->beginResponse(code, "application/json", body);
+  res->addHeader("Cache-Control", "no-store");
+  req->send(res);
+}
+
+void setupHttp() {
+  // let an app opened from another address (a laptop, a dev server) call the node
+  DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
+  DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers", "Content-Type");
+
+  server.on("/api/state", HTTP_GET, [](AsyncWebServerRequest* req) { sendJson(req, 200, stateJson()); });
+
+  server.on("/api/history", HTTP_GET, [](AsyncWebServerRequest* req) {
+    JsonDocument doc;
+    doc["interval_s"] = HISTORY_INTERVAL_S;
+    JsonArray samples = doc["samples"].to<JsonArray>();
+    size_t start = (histHead + HISTORY_LEN - histCount) % HISTORY_LEN;   // oldest first
+    for (size_t k = 0; k < histCount; k++) {
+      size_t i = (start + k) % HISTORY_LEN;
+      JsonArray s = samples.add<JsonArray>();
+      s.add(round1(histT[i]));
+      s.add(round1(histH[i]));
+    }
+    String body; serializeJson(doc, body);
+    sendJson(req, 200, body);
+  });
+
+  // POST /api/outputs/<id> — one route per output; the body is collected first, then handled
+  for (size_t i = 0; i < OUTPUT_COUNT; i++) {
+    String path = String("/api/outputs/") + OUTPUTS[i].id;
+    server.on(path.c_str(), HTTP_POST,
+      [i](AsyncWebServerRequest* req) {
+        const char* body = (const char*)req->_tempObject;   // freed by the request
+        JsonDocument in;
+        if (!body || deserializeJson(in, body)) return sendJson(req, 400, "{\"ok\":false,\"error\":\"body is not JSON\"}");
+        const char* err = applyCommand(OUTPUTS[i], in.as<JsonVariantConst>());
+        JsonDocument out;
+        out["ok"] = err == nullptr;
+        if (err) out["error"] = err; else writeOutput(out["output"].to<JsonObject>(), OUTPUTS[i]);
+        String s; serializeJson(out, s);
+        sendJson(req, err ? 400 : 200, s);
+        if (!err) broadcastState();
+      },
+      nullptr,
+      [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
+        if (total > 512) return;
+        if (index == 0) req->_tempObject = calloc(total + 1, 1);
+        if (req->_tempObject) memcpy((uint8_t*)req->_tempObject + index, data, len);
+      });
+  }
+
+  ws.onEvent(onWsEvent);
+  server.addHandler(&ws);
+
+  // the app itself, uploaded to LittleFS from the data/ folder
+  server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html").setCacheControl("no-cache");
+
+  server.onNotFound([](AsyncWebServerRequest* req) {
+    if (req->method() == HTTP_OPTIONS) return req->send(204);   // CORS preflight
+    if (req->url().startsWith("/api/")) return sendJson(req, 404, "{\"ok\":false,\"error\":\"not found\"}");
+    req->send(404, "text/plain", "Not found. Did you upload the app to LittleFS?");
+  });
+
+  server.begin();
+}
+
+// ----------------------------------------------------------------- Wi-Fi
+void setupWifi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(HOSTNAME);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.printf("Joining \"%s\"", WIFI_SSID);
+  uint32_t t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < WIFI_CONNECT_TIMEOUT_MS) { delay(300); Serial.print('.'); }
+  Serial.println();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.printf("Connected. Open http://%s or http://%s.local\n", WiFi.localIP().toString().c_str(), HOSTNAME);
+  } else {
+    // couldn't join: open our own network so the app still works at 192.168.4.1
+    apMode = true;
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(AP_SSID, AP_PASSWORD);
+    Serial.printf("No Wi-Fi. Join \"%s\" and open http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
+  }
+  if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
+}
+
+// ----------------------------------------------------------------- sensor
+void readSensor() {
+#if SENSOR_TYPE == SENSOR_DHT22
+  float t = dht.readTemperature(), h = dht.readHumidity();
+  sensorOk = !isnan(t) && !isnan(h);
+  if (sensorOk) { temperatureC = t; humidityPct = h; }   // keep the last good reading otherwise
+#else
+  // a slow warm room; the fan (if there is one called "fan") pulls it down
+  Output* fan = findOutput("fan");
+  bool fanOn = fan && fan->on;
+  if (isnan(temperatureC)) { temperatureC = 25.5; humidityPct = 58.0; }
+  float dt = SENSOR_READ_MS / 1000.0f;
+  temperatureC += ((fanOn ? 23.2f : 27.6f) - temperatureC) * 0.004f * dt + (random(-15, 16) / 1000.0f);
+  humidityPct  += ((fanOn ? 54.0f : 62.0f) - humidityPct) * 0.003f * dt + (random(-40, 41) / 1000.0f);
+  sensorOk = true;
+#endif
+}
+
+// ----------------------------------------------------------------- main
+void setup() {
+  Serial.begin(115200);
+  delay(200);
+  Serial.println("\nHomeNode " FW_VERSION);
+
+  uint8_t mac[6]; WiFi.macAddress(mac);
+  char id[20]; snprintf(id, sizeof id, "homenode-%02x%02x%02x", mac[3], mac[4], mac[5]);
+  nodeId = id;
+
+  for (size_t i = 0; i < OUTPUT_COUNT; i++) {
+    Output& o = OUTPUTS[i];
+    if (o.kind == KIND_SWITCH) pinMode(o.pin, OUTPUT);
+    else ledcAttach(o.pin, PWM_FREQ_HZ, PWM_BITS);
+    applyOutput(o);
+  }
+
+#if SENSOR_TYPE == SENSOR_DHT22
+  dht.begin();
+#endif
+
+  if (!LittleFS.begin(true)) Serial.println("LittleFS failed to mount; the API still works, the app page won't.");
+  setupWifi();
+  setupHttp();
+  readSensor();
+  if (sensorOk) pushHistory(temperatureC, humidityPct);
+}
+
+void loop() {
+  static uint32_t lastRead = 0, lastPush = 0, lastSample = 0, lastClean = 0;
+  uint32_t now = millis();
+
+  if (now - lastRead >= SENSOR_READ_MS) { lastRead = now; readSensor(); }
+
+  if (now - lastPush >= TELEMETRY_MS && ws.count()) {
+    lastPush = now;
+    JsonDocument doc;
+    doc["type"] = "telemetry";
+    writeSensors(doc["sensors"].to<JsonObject>());
+    JsonObject n = doc["node"].to<JsonObject>();
+    if (apMode) n["rssi"] = nullptr; else n["rssi"] = WiFi.RSSI();
+    n["uptime_s"] = now / 1000;
+    String s; serializeJson(doc, s);
+    ws.textAll(s);
+  }
+
+  if (now - lastSample >= HISTORY_INTERVAL_S * 1000UL) {
+    lastSample = now;
+    if (sensorOk) {
+      pushHistory(temperatureC, humidityPct);
+      JsonDocument doc;
+      doc["type"] = "sample";
+      doc["interval_s"] = HISTORY_INTERVAL_S;
+      JsonArray s = doc["sample"].to<JsonArray>();
+      s.add(round1(temperatureC));
+      s.add(round1(humidityPct));
+      String out; serializeJson(doc, out);
+      if (ws.count()) ws.textAll(out);
+    }
+  }
+
+  if (now - lastClean >= 1000) { lastClean = now; ws.cleanupClients(); }
+}

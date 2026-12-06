@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>HomeNode</title>
+  <meta name="theme-color" content="#ffffff">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <!-- Fonts load when the phone has internet; on the node's own Wi-Fi the system face takes over. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div class="app">
+  <!-- phone: the sidebar folds into this bar -->
+  <header class="topbar">
+    <a class="brand" href="#/" aria-label="HomeNode overview">
+      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.2 12 4.5l8 6.7V20H4z" fill="var(--accent)"/><circle cx="12" cy="14.2" r="2.6" fill="#fff"/></svg>
+    </a>
+    <span class="topbar-title" data-bind="screenName">Overview</span>
+    <button class="btn ghost menu-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </button>
+  </header>
+
+  <nav class="sidebar" id="sidebar" aria-label="Main">
+    <div class="switcher">
+      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.2 12 4.5l8 6.7V20H4z" fill="var(--accent)"/><circle cx="12" cy="14.2" r="2.6" fill="#fff"/></svg>
+      <div>
+        <div class="product">HomeNode</div>
+        <div class="scope" data-bind="nodeName">Your node</div>
+      </div>
+      <button class="btn ghost close-menu" type="button" aria-label="Close menu">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <a class="nav-item" href="#/" data-route="overview">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2.5 7.2 8 2.8l5.5 4.4v6.3h-11z" stroke-linejoin="round"/></svg>
+      Overview
+    </a>
+    <a class="nav-item" href="#/connection" data-route="connection">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M1.8 6.2a9 9 0 0 1 12.4 0M4 8.6a5.8 5.8 0 0 1 8 0M6.3 11a2.6 2.6 0 0 1 3.4 0" stroke-linecap="round"/><circle cx="8" cy="13.2" r=".6" fill="currentColor"/></svg>
+      Connection
+    </a>
+
+    <div class="bottom">
+      <div class="link-state" data-bind="sidebarLink">Connecting…</div>
+      <div class="version">App 0.1.0 · protocol v1</div>
+    </div>
+  </nav>
+
+  <main class="canvas">
+    <!-- ============================================================ Overview -->
+    <section class="column" data-view="overview">
+      <div class="greeting">
+        <h1 data-bind="headline">Connecting to your node…</h1>
+        <p class="finding">
+          <span data-bind="finding">Looking for the node on your network.</span>
+          <button class="btn primary" type="button" data-bind="findingAction" hidden></button>
+        </p>
+      </div>
+
+      <div class="grid tiles" aria-label="Room right now">
+        <div class="tile">
+          <div class="tile-label">Temperature</div>
+          <div class="tile-value num" data-bind="temp"><span class="skeleton" style="width:96px"></span></div>
+          <div class="tile-caption" data-bind="tempCaption">Comfort band —</div>
+        </div>
+        <div class="tile">
+          <div class="tile-label">Humidity</div>
+          <div class="tile-value num" data-bind="hum"><span class="skeleton" style="width:80px"></span></div>
+          <div class="tile-caption" data-bind="humCaption">—</div>
+        </div>
+        <div class="tile">
+          <div class="tile-label">Switched on</div>
+          <div class="tile-value num" data-bind="onCount"><span class="skeleton" style="width:56px"></span></div>
+          <div class="tile-caption" data-bind="onNames">—</div>
+        </div>
+        <div class="tile">
+          <div class="tile-label">Round trip</div>
+          <div class="tile-value num" data-bind="rtt"><span class="skeleton" style="width:72px"></span></div>
+          <div class="tile-caption" data-bind="linkCaption">Connecting…</div>
+        </div>
+      </div>
+
+      <!-- two stacked columns, 9 + 3: controls over the chart, the node over its activity -->
+      <div class="grid stacks">
+        <div class="stack span-9">
+          <section class="panel" aria-labelledby="controls-h">
+            <header>
+              <h2 id="controls-h">Controls</h2>
+              <span class="chip num" data-bind="outputCount">—</span>
+            </header>
+            <ul class="controls" data-bind="controls">
+              <li class="control-row"><span class="skeleton" style="width:140px;height:20px"></span></li>
+              <li class="control-row"><span class="skeleton" style="width:120px;height:20px"></span></li>
+              <li class="control-row"><span class="skeleton" style="width:90px;height:20px"></span></li>
+            </ul>
+          </section>
+
+          <section class="panel grow" aria-labelledby="chart-h">
+            <header>
+              <h2 id="chart-h">Temperature, last hour</h2>
+              <span class="meta" data-bind="chartMeta">—</span>
+            </header>
+            <div class="inner-card">
+              <div class="chart" data-bind="chart"><div class="empty">Waiting for the node's readings.</div></div>
+            </div>
+          </section>
+        </div>
+
+        <div class="stack span-3">
+          <section class="panel" aria-labelledby="node-h">
+            <header><h2 id="node-h">Node</h2></header>
+            <dl class="facts" data-bind="facts">
+              <div><dt>Address</dt><dd>—</dd></div>
+            </dl>
+            <div class="panel-foot">
+              <button class="btn" type="button" data-action="reconnect">Reconnect</button>
+              <a class="card-link" href="#/connection">Settings</a>
+            </div>
+          </section>
+
+          <section class="panel grow" aria-labelledby="activity-h">
+            <header>
+              <h2 id="activity-h">Activity</h2>
+              <span class="meta">This session</span>
+            </header>
+            <ol class="activity" data-bind="activity"></ol>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ Connection -->
+    <section class="column" data-view="connection" hidden>
+      <div class="title">
+        <h1>Connection</h1>
+        <p class="sub">Where the app finds your ESP32, and how it talks to it.</p>
+      </div>
+
+      <div class="grid">
+        <section class="panel span-6" aria-labelledby="addr-h">
+          <header><h2 id="addr-h">Node address</h2></header>
+          <form class="field" data-bind="addressForm">
+            <label for="address">IP address or hostname</label>
+            <input class="input" id="address" name="address" autocomplete="off" spellcheck="false" placeholder="192.168.1.42 or homenode.local" aria-describedby="address-hint">
+            <span class="hint" id="address-hint">Leave empty when this page was opened from the node itself.</span>
+            <div class="form-row">
+              <button class="btn primary" type="submit">Save and connect</button>
+              <span class="form-status" data-bind="addressStatus" role="status"></span>
+            </div>
+          </form>
+        </section>
+
+        <section class="panel span-6" aria-labelledby="how-h">
+          <header><h2 id="how-h">How the app talks to the node</h2></header>
+          <ul class="rows how" data-bind="how"></ul>
+        </section>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="js/charts.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

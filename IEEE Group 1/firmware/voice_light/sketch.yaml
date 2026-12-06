@@ -1,0 +1,2 @@
+# arduino-cli / Arduino IDE 2 default board settings for this sketch
+default_fqbn: esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=8M,FlashMode=qio,PSRAM=opi,PartitionScheme=huge_app

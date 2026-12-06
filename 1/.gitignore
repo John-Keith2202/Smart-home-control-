@@ -1,0 +1,5 @@
+.venv/
+__pycache__/
+models/
+# voice recordings are personal data - don't publish them by accident
+data/**/*.wav

@@ -1,0 +1,14 @@
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "2ae79235-06a7-4a3b-a8a0-e76f17b6cd99")
+	(paper "A4")
+	(title_block
+		(title "INMP441 I2S MEMS microphone module connector")
+		(date "2026-10-30")
+		(rev "1.0")
+		(company "IEEE Group 1 - Voice Controlled Lighting")
+	)
+	(lib_symbols)
+)
