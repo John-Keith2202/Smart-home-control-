@@ -159,6 +159,9 @@
         <div class="pill" data-bind="pill" aria-label="Connection">
           <button class="pill-part pill-link" type="button" data-bind="pillLink" title="Reconnect">Connecting…</button>
         </div>
+        <button class="cmd-btn" type="button" popovertarget="cmd-pop" data-bind="cmdBtn" aria-label="Say or type a command" title="Say or type a command">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+        </button>
         <div class="account" data-bind="account" hidden>
           <button class="account-btn" type="button" aria-haspopup="true" aria-expanded="false" data-bind="accountBtn"></button>
           <div class="account-menu" data-bind="accountMenu" hidden>
@@ -179,6 +182,22 @@
         <p class="g-pop-status" data-bind="weatherStatus" role="status"></p>
         <p class="g-pop-note">Only the city goes to Open-Meteo, a free weather service: no account, no GPS. The phone needs internet for it; the node does not.</p>
         <button class="text-btn" type="button" data-bind="weatherForget" hidden>Remove the city</button>
+      </form>
+
+      <!-- a typed or spoken command: understood on the phone (js/intent.js), or by Claude on the PC (js/app.js) -->
+      <form class="cmd-pop" id="cmd-pop" popover data-bind="cmdForm" novalidate>
+        <label class="g-pop-label" for="cmd-text">Tell the house what to do</label>
+        <div class="g-pop-row">
+          <input id="cmd-text" name="text" type="text" autocomplete="off" enterkeyhint="go" placeholder="Dim the nook to 40" data-bind="cmdText" spellcheck="false">
+          <button class="btn cmd-mic" type="button" data-bind="cmdMic" aria-label="Speak" aria-pressed="false" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+          </button>
+          <button class="btn primary" type="submit">Go</button>
+        </div>
+        <p class="g-pop-status" data-bind="cmdStatus" role="status" aria-live="polite"></p>
+        <ul class="cmd-done" data-bind="cmdDone"></ul>
+        <div class="cmd-try" data-bind="cmdTry"></div>
+        <p class="g-pop-note" data-bind="cmdNote"></p>
       </form>
 
       <!-- ============ Room -->
@@ -414,6 +433,7 @@
 <script src="js/exterior.js"></script>
 <script src="js/house.js"></script>
 <script src="js/backdrop.js"></script>
+<script src="js/intent.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

@@ -111,6 +111,15 @@ that was 0 (so a dimmer slid to 0 and switched on lights up). `color` is only fo
 
 CORS is open (`Access-Control-Allow-Origin: *`) so an app opened from another address can call the node.
 
+### Commands in plain words (PC only)
+
+`POST /api/command` with `{"text": "it's dark on the stairs", "room": "hall", "rooms": {"hall": "Hall & stairs", …}}`
+answers `{"ok": true, "actions": [{"type": "set", "output": "stair_lights", "on": true, "level": null, "color": null, "at": null}], "reply": "…"}`.
+`type` is `set` (now) or `schedule` (every day at `at`, "HH:MM"). The app checks each action against the state and
+sends it as a normal `set` or `automation` message; this endpoint switches nothing itself. Only the PC mock offers it
+(`"ai_commands"` in `features`), when the Anthropic SDK is installed; it asks Claude, at most 20 times a minute.
+The app understands most commands without it (app/js/intent.js) and only sends what it can't place.
+
 ## WebSocket `ws://<node>/ws`
 
 ### Node → app

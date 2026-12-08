@@ -5,6 +5,8 @@
 //   GET  /api/history          the last hour of temperature/humidity samples (empty without a sensor)
 //   POST /api/outputs/:id      {"on":true} or {"level":40}
 //   WS   /ws                   live push + commands, who is here ("identify"), automations ("automation")
+//   POST /api/command          {"text":"…","room":"hall","rooms":{id:name}} → {"actions":[…],"reply":"…"}, understood by
+//                              Claude; only with the Anthropic SDK installed (see "commands in plain words")
 // and serves ../app as the web app, the way the ESP serves it.
 //
 // Two profiles:
@@ -123,7 +125,7 @@ function state() {
   if (VOICE) s.voice = voiceJson();
   s.people = people.map(personJson);
   s.automations = automations.map(automationJson);
-  s.features = ['appliances'];     // this node takes appliances added from the app
+  s.features = ['appliances', ...(claude ? ['ai_commands'] : [])];   // appliances added from the app; commands Claude understands (below)
   s.free_pins = freePins();
   s.clock = { synced: true };      // the mock uses this computer's clock; a board learns it from NTP or from the app
   return s;
@@ -406,6 +408,82 @@ function readJson(req, cb) {
   req.on('end', () => { try { cb(null, JSON.parse(raw || '{}')); } catch { cb(new Error('body is not JSON')); } });
 }
 
+// ---------------------------------------------------------------- commands in plain words, understood by Claude
+// The app understands most commands itself (app/js/intent.js). What it can't place it sends here, and this PC asks
+// Claude to turn it into the node's own actions; the app checks them and sends them the usual way.
+// Optional: it needs the Anthropic SDK (in IEEE/: npm install @anthropic-ai/sdk) and credentials on this PC
+// (ant auth login, or ANTHROPIC_API_KEY). Without the SDK the node simply doesn't offer it.
+// CLAUDE_MODEL=… picks another model (the default is Claude Opus 5.5).
+const AI_MODEL = process.env.CLAUDE_MODEL || 'claude-opus-5-5';
+let claude = null;
+try {
+  const { default: Anthropic } = await import('@anthropic-ai/sdk');
+  claude = { Anthropic, client: new Anthropic() };
+} catch (e) {
+  if (e?.code !== 'ERR_MODULE_NOT_FOUND') console.warn(`Claude commands are off: ${e.message}`);
+}
+const aiCalls = [];                 // a light limit, so a stuck page can't run up a bill
+const AI_PER_MINUTE = 20;
+
+async function understand(text, roomId, roomNames = {}) {
+  const now = new Date(), pad = (n) => String(n).padStart(2, '0');
+  const control = (o) => (o.kind === 'dimmer' ? 'dimmable, 1–100%' : o.kind === 'rgb' ? 'colour light, dimmable, takes "#rrggbb"' : 'on/off only');
+  const house = outputs.map((o) => `- ${o.id}: "${o.name}", ${roomNames[o.room] || o.room}, ${control(o)}, now ${o.on ? `on${o.kind !== 'switch' ? ` at ${o.level}%` : ''}` : 'off'}`).join('\n');
+  const nullable = (type) => ({ anyOf: [{ type }, { type: 'null' }] });
+  const schema = {
+    type: 'object', additionalProperties: false, required: ['actions', 'reply'],
+    properties: {
+      actions: {
+        type: 'array',
+        items: {
+          type: 'object', additionalProperties: false, required: ['type', 'output', 'on', 'level', 'color', 'at'],
+          properties: {
+            type: { type: 'string', enum: ['set', 'schedule'] },
+            output: { type: 'string', enum: outputs.map((o) => o.id) },
+            on: { type: 'boolean' }, level: nullable('integer'), color: nullable('string'), at: nullable('string'),
+          },
+        },
+      },
+      reply: { type: 'string' },
+    },
+  };
+  const system = `You turn what someone said to their smart home into actions for its controller.
+Each action switches one output from the list you're given:
+- "set": switch it now. "on" true or false. "level" 1–100 only for dimmable outputs, else null. "color" "#rrggbb" only for colour lights, else null. "at" null.
+- "schedule": switch it every day at "at" ("HH:MM", 24-hour, local time). The controller has no one-off timers: if they ask for "in 10 minutes" or "once", don't schedule; say so in "reply".
+Read loose phrasing for what they mean: "it's dark on the stairs" means light the stairs; "I'm cooking" can mean the kitchen lights; "make it cosy" can mean warm, dim lights.
+Use the room they are in when they don't name one. Leave doors and gates alone unless they name them. Use only output ids from the list.
+If you can't tell what they want, or nothing fits, return no actions and ask a short question in "reply".
+"reply" is one short sentence, said back to them. No actions for questions: answer from the list instead.`;
+  const user = `The house (id: name, room, control, state):\n${house}\n\nThey are ${roomId ? `in ${roomNames[roomId] || roomId}` : 'looking at the whole house'}. Local time ${pad(now.getHours())}:${pad(now.getMinutes())}.\n\nThey said: ${text}`;
+  const fallback = AI_MODEL.startsWith('claude-haiku') ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
+  const msg = await claude.client.beta.messages.create({
+    model: AI_MODEL,
+    max_tokens: 4000,
+    ...fallback,
+    output_config: { effort: 'low', format: { type: 'json_schema', schema } },
+    system,
+    messages: [{ role: 'user', content: user }],
+  });
+  if (msg.stop_reason === 'refusal') return { actions: [], reply: 'Claude won’t do that one.' };
+  if (msg.stop_reason === 'max_tokens') throw new Error('the answer was cut short');
+  const block = msg.content.find((b) => b.type === 'text');
+  const out = JSON.parse(block?.text || '{}');
+  const ids = new Set(outputs.map((o) => o.id));
+  out.actions = (out.actions || []).filter((a) => ids.has(a.output));     // the app checks again
+  return out;
+}
+
+function aiError(e) {
+  const A = claude.Anthropic;
+  if (e instanceof A.AuthenticationError) return [502, 'Claude has no credentials on this PC: run “ant auth login”, or set ANTHROPIC_API_KEY'];
+  if (e instanceof A.PermissionDeniedError) return [502, 'this Claude account can’t use that model'];
+  if (e instanceof A.RateLimitError) return [429, 'Claude is busy; try again in a moment'];
+  if (e instanceof A.APIConnectionError) return [502, 'the PC can’t reach Claude (is it online?)'];
+  if (e instanceof A.APIError) return [502, `Claude said: ${e.message}`];
+  return [500, e.message];
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (req.method === 'OPTIONS') {
@@ -420,6 +498,27 @@ const server = http.createServer((req, res) => {
       if (err) return sendJson(res, 400, { ok: false, error: err.message });
       const r = applyCommand(m[1], body, 'app');
       sendJson(res, r.ok ? 200 : 400, r);
+    });
+  }
+  if (url.pathname === '/api/command' && req.method === 'POST') {
+    if (!claude) return sendJson(res, 501, { ok: false, error: 'this node has no language model' });
+    const t = Date.now();
+    while (aiCalls.length && t - aiCalls[0] > 60000) aiCalls.shift();
+    if (aiCalls.length >= AI_PER_MINUTE) return sendJson(res, 429, { ok: false, error: 'too many commands this minute' });
+    aiCalls.push(t);
+    return readJson(req, async (err, body) => {
+      if (err) return sendJson(res, 400, { ok: false, error: err.message });
+      const text = String(body?.text || '').trim().slice(0, 300);
+      if (!text) return sendJson(res, 400, { ok: false, error: 'say something' });
+      try {
+        const r = await understand(text, typeof body.room === 'string' ? body.room : null, body.rooms && typeof body.rooms === 'object' ? body.rooms : {});
+        console.log(`Claude: "${text}" → ${r.actions.map((a) => `${a.type} ${a.output} ${a.on ? 'on' : 'off'}${a.level != null ? ` ${a.level}%` : ''}${a.at ? ` at ${a.at}` : ''}`).join(', ') || '(no actions)'}${r.reply ? ` · ${r.reply}` : ''}`);
+        sendJson(res, 200, { ok: true, ...r });
+      } catch (e) {
+        const [code, msg] = aiError(e);
+        console.warn(`Claude command failed: ${msg}`);
+        sendJson(res, code, { ok: false, error: msg });
+      }
     });
   }
   if (VOICE && url.pathname === '/mock/say' && req.method === 'POST') {
@@ -552,4 +651,5 @@ function log(s) { console.log(`${new Date().toISOString().slice(11, 19)}  ${s}`)
 server.listen(PORT, () => {
   log(`${VOICE ? 'Voice-light' : 'HomeNode'} mock on http://localhost:${PORT}  (app + /api + /ws, ${LATENCY_MS} ms simulated latency)`);
   if (VOICE) log('keys: w = "Hi ESP", 1 = lights on, 0 = lights off, t = toggle, b = BOOT button, q = quit');
+  log(claude ? `Commands the app can't place go to Claude (${AI_MODEL})` : 'Claude commands off (to turn on: npm install @anthropic-ai/sdk, then ant auth login)');
 });

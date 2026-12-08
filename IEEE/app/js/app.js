@@ -157,7 +157,7 @@
 
   async function http(path, opts = {}) {
     const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), HTTP_TIMEOUT_MS);
+    const t = setTimeout(() => ctl.abort(), opts.timeout || HTTP_TIMEOUT_MS);
     try {
       const res = await fetch(httpBase() + path, { ...opts, signal: ctl.signal, headers: { 'Content-Type': 'application/json' } });
       const body = await res.json().catch(() => ({}));
@@ -1462,6 +1462,102 @@
     ask({ type: 'appliance', op: 'remove', id })
       .then(() => addLog(`Removed ${quote(name)}`, `From ${inRoom(roomId)}`, false, 'app'))
       .catch((err) => addLog(`${name} not removed`, err.message, true, 'app'));
+  });
+
+  // ------------------------------------------------------------------ typed or spoken commands
+  // The phone understands what it can (js/intent.js: no network, no cost). A sentence it can't place goes to
+  // the PC, which asks Claude (mock-esp: POST /api/command), when the node says it can ("ai_commands").
+  // Either way the result is a list of the node's own messages, checked here and sent the usual way.
+  const cmdForm = bind('cmdForm'), cmdText = bind('cmdText'), cmdMic = bind('cmdMic');
+  const roomNames = Object.fromEntries(Object.entries(ROOMS).map(([id, r]) => [id, r.name]));
+  const canAsk = () => !!S()?.features?.includes('ai_commands');
+  const TRY = ['What’s on?', 'Dim the nook to 40', 'Lights off', 'Turn off the desk lamp at 10 pm'];
+  function cmdIntro() {
+    bind('cmdNote').textContent = (canAsk() ? 'Understood on this phone. Anything it can’t place goes to Claude on your PC.' : 'Understood on this phone, with no internet.')
+      + (cmdMic.hidden ? ' Speaking needs Chrome on https or localhost; typing works everywhere.' : '');
+    bind('cmdTry').innerHTML = TRY.map((t) => `<button type="button">${esc(t)}</button>`).join('');
+  }
+  cmdForm.addEventListener('toggle', (e) => { if (e.newState === 'open') { cmdIntro(); cmdText.focus(); } else stopListening(); });
+  bind('cmdTry').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { cmdText.value = b.textContent; runCommand(b.textContent); } });
+  cmdForm.addEventListener('submit', (e) => { e.preventDefault(); if (cmdText.value.trim()) runCommand(cmdText.value.trim()); });
+
+  // what came back from the PC is checked against the house before anything is sent
+  function checkAi(ai) {
+    const outs = S().outputs, actions = [], lines = [];
+    for (const a of Array.isArray(ai.actions) ? ai.actions : []) {
+      const o = outs.find((x) => x.id === a.output);
+      if (!o) continue;
+      if (a.type === 'schedule' && /^([01]\d|2[0-3]):[0-5]\d$/.test(a.at || '')) {
+        actions.push({ type: 'automation', automation: { name: `${o.name} ${a.on !== false ? 'on' : 'off'} at ${a.at}`, when: { at: a.at }, then: { output: o.id, on: a.on !== false } } });
+        lines.push(`${o.name} ${a.on !== false ? 'on' : 'off'} every day at ${a.at}`);
+      } else if (a.type === 'set') {
+        const patch = { on: a.on !== false };
+        if (patch.on && Number.isFinite(a.level) && (o.kind === 'dimmer' || o.kind === 'rgb')) patch.level = Math.min(100, Math.max(1, Math.round(a.level)));
+        if (patch.on && o.kind === 'rgb' && /^#[0-9a-f]{6}$/i.test(a.color || '')) patch.color = a.color;
+        actions.push({ type: 'set', output: o.id, ...patch });
+        lines.push(`${o.name} ${patch.on ? (patch.level != null ? `on at ${patch.level}%` : 'on') : 'off'}`);
+      }
+    }
+    return { actions, lines, reply: ai.reply || null, understood: actions.length > 0 || !!ai.reply };
+  }
+
+  let cmdBusy = false;
+  async function runCommand(text) {
+    if (cmdBusy) return;
+    const status = bind('cmdStatus'), done = bind('cmdDone');
+    const say = (msg, err = false) => { status.textContent = msg; status.className = `g-pop-status${err ? ' err' : ''}`; };
+    done.innerHTML = '';
+    bind('cmdTry').innerHTML = '';
+    if (!S()) { say('Not connected to the node yet.', true); return; }
+    const ctx = { outputs: S().outputs, rooms: roomNames, roomId: view?.name === 'room' ? roomId : null, now: new Date() };
+    let r = Intent.parse(text, ctx), via = 'phone';
+    if ((!r.understood || r.partial) && canAsk()) {
+      cmdBusy = true; say('Asking Claude on your PC…');
+      try {
+        const ai = await http('/api/command', { method: 'POST', body: JSON.stringify({ text, room: ctx.roomId, rooms: roomNames }), timeout: 30000 });
+        const checked = checkAi(ai);
+        if (checked.understood) { r = checked; via = 'Claude'; }
+      } catch (e) {
+        if (!r.understood) { say(`Claude couldn’t help: ${e.name === 'AbortError' ? 'no answer from the PC' : e.message}.`, true); cmdBusy = false; return; }
+      } finally { cmdBusy = false; }
+    }
+    if (!r.understood) {
+      say(r.reply || 'I didn’t catch which thing to switch. Try “turn on the kitchen lights” or “dim the nook to 40”.', !r.reply);
+      if (!r.reply) cmdIntro();
+      return;
+    }
+    say(r.reply || (r.actions.length ? '' : 'Nothing to do.'));
+    done.innerHTML = r.lines.map((l) => `<li>${esc(l)}<span class="via">${via === 'Claude' ? 'by Claude' : ''}</span></li>`).join('');
+    for (const a of r.actions) {
+      if (a.type === 'set') { const { type, output, ...patch } = a; setOutput(output, patch); }
+      else if (a.type === 'automation') ask({ type: 'automation', op: 'add', automation: a.automation }).catch((e) => {
+        const li = document.createElement('li'); li.className = 'err'; li.textContent = `${a.automation.name}: ${e.message}`; done.append(li);
+      });
+    }
+    if (r.actions.length) addLog(`Said “${text}”`, r.lines.join(', ') + (via === 'Claude' ? ' (understood by Claude)' : ''), false, 'app');
+    cmdText.select();
+  }
+
+  // speaking: the browser's own speech recognition, where there is one (Chrome, on https or localhost)
+  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null;
+  cmdMic.hidden = !(Speech && window.isSecureContext);
+  function stopListening() { if (rec) { rec.onend = null; rec.abort(); rec = null; } cmdMic.setAttribute('aria-pressed', 'false'); }
+  cmdMic.addEventListener('click', () => {
+    if (rec) { stopListening(); return; }
+    rec = new Speech();
+    rec.lang = navigator.language || 'en-US';
+    rec.interimResults = true;
+    rec.onresult = (e) => {
+      const said = [...e.results].map((x) => x[0].transcript).join(' ');
+      cmdText.value = said;
+      if (e.results[e.results.length - 1].isFinal) { stopListening(); runCommand(said); }
+    };
+    rec.onerror = (e) => { stopListening(); if (e.error !== 'aborted' && e.error !== 'no-speech') bind('cmdStatus').textContent = e.error === 'not-allowed' ? 'The browser wasn’t allowed to use the microphone.' : 'Couldn’t hear that. Try again, or type it.'; };
+    rec.onend = () => stopListening();
+    cmdMic.setAttribute('aria-pressed', 'true');
+    bind('cmdStatus').textContent = 'Listening…';
+    rec.start();
   });
 
   // ------------------------------------------------------------------ routes
