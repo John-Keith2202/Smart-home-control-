@@ -1,0 +1,7 @@
+dependencies:
+  idf: ">=5.5,<5.6"
+  espressif/arduino-esp32: "3.3.11"     # the same core as the Arduino IDE install
+  espressif/esp-sr: "2.6.2"             # WakeNet10, for "Hey Nova" (the Arduino core ships 2.4.6)
+  esp32async/asynctcp: "3.6.1"
+  esp32async/espasyncwebserver: "3.12.1"
+  bblanchon/arduinojson: "7.4.3"

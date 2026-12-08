@@ -7,3 +7,10 @@ tools/cars/.cache/
 # built Android app files (rebuild with gradlew; see android/)
 *.apk
 *.aab
+
+# home-node-s3 (ESP-IDF build)
+firmware/home-node-s3/main/secrets.h
+firmware/home-node-s3/build/
+firmware/home-node-s3/managed_components/
+firmware/home-node-s3/sdkconfig
+firmware/home-node-s3/sdkconfig.old
