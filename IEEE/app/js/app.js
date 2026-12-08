@@ -390,6 +390,7 @@
     tablelamp: '<path d="M8 4h8l3 8H5z"/><path d="M12 12v6M8.5 20h7"/>',
     desklamp: '<path d="M5 20h8M9 20l3-8 5 2"/><path d="m15.5 5.5 4 4-3 2.5-4-4z"/>',
     down: '<path d="m6 9 6 6 6-6"/>',
+    tune: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
   };
   const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name] || ICON.plug}</svg>`;
   const GLYPH_FOR = { light: 'pendant', lamp: 'strip', fan: 'fan', dining_light: 'pendant', kitchen_light: 'pendant', hood: 'hood', kettle: 'kettle',
@@ -429,8 +430,9 @@
     renderAutomations();
     renderUsers();
     renderHow();
+    renderAppliances();
   }
-  function renderOutputs() { renderControls(); renderScene(); renderReadout(); renderLed(); }   // renderControls also does the room view's list
+  function renderOutputs() { renderControls(); renderScene(); renderReadout(); renderLed(); renderAppliances(); }   // renderControls also does the room view's list
 
   // how an output got to where it is: "On by voice, 18:52"
   function provenance(o) {
@@ -946,7 +948,7 @@
       const name = o?.name || a.output;
       return (a.level != null && a.on ? `${name} to ${nf0.format(a.level)}${NB}%` : `${name} ${o ? stateWord(o, a.on) : a.on ? 'on' : 'off'}`) + where;
     }
-    if (a.kind === 'appliance') return `${a.op === 'add' ? 'Added' : 'Removed'} ${quote(a.name || 'an appliance')}`;
+    if (a.kind === 'appliance') return `${a.op === 'add' ? 'Added' : a.op === 'update' ? 'Changed' : 'Removed'} ${quote(a.name || 'an appliance')}`;
     const q = quote(a.name || 'an automation');
     return a.op === 'add' ? `Added ${q}` : a.op === 'remove' ? `Removed ${q}` : `${a.enabled ? 'Resumed' : 'Paused'} ${q}`;
   }
@@ -1378,6 +1380,7 @@
   function openAddForm() {
     if (!S() || !canAdd()) return;
     Scene.stopPlacing();
+    moving = null;
     const f = addForm.elements, choices = addChoices();
     bind('addTitle').textContent = `Add to ${inRoom(roomId)}`;
     bind('addWhat').innerHTML = choices.map((c, i) => `<label class="what-opt"><input type="radio" name="what" value="${esc(c.value)}"${i ? '' : ' checked'}>${icon(c.glyph)}<span>${esc(c.label)}</span></label>`).join('');
@@ -1394,6 +1397,7 @@
   }
   function closeAddForm(focusBack = true) {
     Scene.stopPlacing();
+    moving = null;
     addForm.hidden = true;
     addWrap.classList.remove('adding');
     if (focusBack) document.querySelector('.room-devices [data-add]')?.focus();
@@ -1445,7 +1449,8 @@
     });
   });
   bind('addCancel').addEventListener('click', () => {
-    if (addForm.dataset.step === 'place') { Scene.stopPlacing(); setAddStep('details'); addForm.querySelector('input[name="what"]:checked')?.focus(); }
+    if (moving) closeAddForm();
+    else if (addForm.dataset.step === 'place') { Scene.stopPlacing(); setAddStep('details'); addForm.querySelector('input[name="what"]:checked')?.focus(); }
     else closeAddForm();
   });
   addForm.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeAddForm(); } });
@@ -1462,6 +1467,242 @@
     ask({ type: 'appliance', op: 'remove', id })
       .then(() => addLog(`Removed ${quote(name)}`, `From ${inRoom(roomId)}`, false, 'app'))
       .catch((err) => addLog(`${name} not removed`, err.message, true, 'app'));
+  });
+
+  // ------------------------------------------------------------------ the Appliances screen (#/appliances)
+  // Every output, room by room, each with its switch. "Add an appliance" asks which room, then that room's own add
+  // form takes over (so a new light can be placed in the drawing). The sliders button on a card configures it
+  // (op "update"): any output can be renamed; one added from the app can also change how it's controlled and which
+  // pin drives it, and, if it was placed on a floor, where it stands and in which room (placed again by tapping).
+  let applEditing = null, applKey = '', afterRoute = null, moving = null;
+  const KIND_WORD = { switch: 'On and off', dimmer: 'Dimmable', rgb: 'Colour light' };
+  const isLight = (o) => (o.fixture ? !!FIXTURES[o.fixture.type]?.light : !!ROOMS[roomOf(o)]?.devices?.[o.id]?.light);
+  const wiredTo = (o) => (o.pins?.length ? `GPIO ${o.pins.join(', ')}` : o.pin == null ? 'Not wired yet' : `GPIO ${o.pin}`);
+  const applMeta = (o) => [KIND_WORD[o.kind] || o.kind, wiredTo(o), o.added ? (o.added_by ? `Added by ${o.added_by}` : 'Added from the app') : 'From the node’s setup'].join(' · ');
+  const fixed = (text, why) => `<p class="appl-fixed">${esc(text)}${why ? `<small>${esc(why)}</small>` : ''}</p>`;
+  const pinNote = (v) => (v === '' ? 'It switches in the app only, until it’s wired.' : `The node switches GPIO ${v}.`);
+
+  function applForm(o) {
+    const fid = `cfg-${o.id}`, room = roomOf(o), canMove = o.added && !!o.fixture;
+    const pins = [...new Set([...(o.pin != null && !o.pins ? [o.pin] : []), ...(S().free_pins || [])])].sort((a, b) => a - b);
+    const roomField = canMove
+      ? `<label class="f-label" for="${fid}-room">Room</label><select class="input" id="${fid}-room" name="room">${ORDER.map((id) => `<option value="${id}"${id === room ? ' selected' : ''}>${esc(ROOMS[id].name)}</option>`).join('')}</select>`
+      : `<span class="f-label">Room</span>${fixed(ROOMS[room].name, o.added ? 'One of the room’s own fittings' : 'Set in the node’s config.h')}`;
+    const kindField = o.added && isLight(o)
+      ? `<label class="f-label" for="${fid}-kind">Control</label><select class="input" id="${fid}-kind" name="kind">${['switch', 'dimmer'].map((k) => `<option value="${k}"${k === o.kind ? ' selected' : ''}>${KIND_WORD[k]}</option>`).join('')}</select>`
+      : `<span class="f-label">Control</span>${fixed(KIND_WORD[o.kind] || o.kind, o.added ? 'Not a light, so on and off' : '')}`;
+    const pinField = o.added
+      ? `<label class="f-label" for="${fid}-pin">Wired to</label><select class="input" id="${fid}-pin" name="pin" aria-describedby="${fid}-note">${pins.map((p) => `<option value="${p}"${p === o.pin ? ' selected' : ''}>GPIO ${p}</option>`).join('')}<option value=""${o.pin == null ? ' selected' : ''}>Not wired yet</option></select>`
+      : `<span class="f-label">Wired to</span>${fixed(wiredTo(o), '')}`;
+    return `<form class="appl-form" id="${fid}" data-for="${esc(o.id)}" novalidate aria-label="Configure ${esc(o.name)}">
+      <div class="appl-fields">
+        <div class="wide"><label class="f-label" for="${fid}-name">Name</label><input class="input" id="${fid}-name" name="name" maxlength="40" autocomplete="off" value="${esc(o.name)}"></div>
+        <div>${roomField}</div><div>${kindField}</div><div>${pinField}</div>
+      </div>
+      <p class="appl-note" id="${fid}-note">${o.added ? esc(pinNote(o.pin == null ? '' : String(o.pin))) : 'Its room, control and wiring are part of the node’s firmware. You can rename it here.'}</p>
+      <p class="form-status" role="status"></p>
+      <div class="f-actions">
+        <button class="btn primary" type="submit" data-save>Save</button>
+        <button class="btn" type="button" data-cfg-cancel>Cancel</button>
+        ${canMove ? '<button class="btn" type="button" data-move>Move it in the room</button>' : ''}
+        ${o.added ? '<button class="a-remove" type="button" data-remove>Remove</button>' : ''}
+      </div>
+    </form>`;
+  }
+
+  function applCard(o, can) {
+    const open = applEditing === o.id, kind = o.id === 'fan' || /_ac$/.test(o.id) || o.fixture?.type === 'fan' ? 'fan' : o.kind;
+    return `<li class="appl" data-id="${esc(o.id)}" data-kind="${esc(kind)}">
+      <div class="appl-row">
+        <span class="dev-glyph">${icon(glyphOf(o))}</span>
+        <div class="appl-text"><div class="dev-name">${esc(o.name)}</div><div class="appl-meta">${esc(applMeta(o))}</div></div>
+        <input class="switch" type="checkbox" role="switch" aria-label="${esc(o.name)}, ${esc(ROOMS[roomOf(o)].name)}">
+        ${can ? `<button class="icon-btn appl-cfg" type="button" data-cfg aria-expanded="${open}" aria-controls="cfg-${esc(o.id)}" title="Configure">${icon('tune')}<span class="sr">Configure ${esc(o.name)}</span></button>` : ''}
+      </div>
+      ${open ? applForm(o) : ''}
+    </li>`;
+  }
+
+  function renderAppliances() {
+    const list = bind('applList');
+    if (!list) return;
+    const st = S(), can = canAdd();
+    bind('applAdd').hidden = !can;
+    if (!can) setRoomPicker(false);
+    if (!st) {
+      applKey = '';
+      list.innerHTML = `<p class="users-empty">${app.conn === 'unset' ? 'Give the node’s address under Connection first.' : 'Connecting to the node…'}</p>`;
+      return;
+    }
+    const outs = st.outputs;
+    if (applEditing && !outs.some((o) => o.id === applEditing)) applEditing = null;
+    const on = outs.filter((o) => o.on).length;
+    bind('applSub').textContent = (outs.length ? `${outs.length} ${outs.length === 1 ? 'appliance' : 'appliances'}, ${on} on.` : 'Nothing is connected yet.')
+      + (can ? ' Add one, or use the sliders on a card to set it up.' : ' This node’s appliances are set in its firmware, so they can’t be changed from the app.');
+    const key = outs.map((o) => [o.id, o.name, o.kind, o.pin, o.room, o.added ? 1 : 0, o.added_by, o.fixture ? `${o.fixture.x},${o.fixture.y}` : ''].join(':')).join('|')
+      + `#${can}#${applEditing}#${applEditing ? (st.free_pins || []).join(',') : ''}`;
+    if (key !== applKey) {
+      applKey = key;
+      // a form being filled in keeps what was typed if the list is rebuilt under it (another phone changed something)
+      const old = list.querySelector('.appl-form'), kept = old && old.dataset.for === applEditing ? Object.fromEntries(new FormData(old)) : null;
+      const focused = document.activeElement?.closest?.('.appl-form') ? document.activeElement.name : null;
+      const groups = ORDER.map((id) => [id, outs.filter((o) => roomOf(o) === id)]).filter(([, l]) => l.length);
+      list.innerHTML = groups.map(([rid, l]) => `<section class="appl-room" aria-labelledby="ar-${rid}">
+          <header class="appl-room-head"><h3 id="ar-${rid}">${esc(ROOMS[rid].name)}</h3><a class="card-link" href="#/room/${rid}">Open the room</a></header>
+          <ul class="appl-cards">${l.map((o) => applCard(o, can)).join('')}</ul>
+        </section>`).join('') || `<p class="users-empty">Nothing is connected yet.${can ? ' Add your first appliance.' : ''}</p>`;
+      const form = list.querySelector('.appl-form');
+      if (form && kept) {
+        for (const [k, v] of Object.entries(kept)) if (form.elements[k] && [...(form.elements[k].options || [{ value: v }])].some((x) => x.value === v)) form.elements[k].value = v;
+        syncApplForm(form);
+        if (focused) form.elements[focused]?.focus();
+      }
+    }
+    for (const o of outs) {
+      const card = list.querySelector(`.appl[data-id="${CSS.escape(o.id)}"]`);
+      if (!card) continue;
+      card.dataset.on = String(!!o.on);
+      const sw = card.querySelector('.switch');
+      sw.checked = !!o.on;
+      sw.disabled = app.conn === 'unset';
+    }
+  }
+
+  function syncApplForm(form) {
+    const o = S()?.outputs.find((x) => x.id === form.dataset.for), f = form.elements;
+    if (!o) return;
+    const moveTo = f.room && f.room.value !== roomOf(o) ? f.room.value : null;
+    form.querySelector('[data-save]').textContent = moveTo ? `Save, then place it in ${ROOMS[moveTo].name.replace(/^the /, '')}` : 'Save';
+    if (f.pin) form.querySelector('.appl-note').textContent = pinNote(f.pin.value);
+  }
+  function closeEditor(focusBack = true) {
+    const id = applEditing;
+    applEditing = null; applKey = '';
+    renderAppliances();
+    if (focusBack && id) bind('applList').querySelector(`.appl[data-id="${CSS.escape(id)}"] [data-cfg]`)?.focus();
+  }
+  async function saveConfig(form) {
+    const o = S()?.outputs.find((x) => x.id === form.dataset.for);
+    if (!o) return;
+    const f = form.elements, status = form.querySelector('.form-status'), name = f.name.value.trim();
+    if (!name) { status.textContent = 'Give it a name.'; status.className = 'form-status err'; f.name.focus(); return; }
+    const changes = {};
+    if (name !== o.name) changes.name = name;
+    if (f.kind && f.kind.value !== o.kind) changes.kind = f.kind.value;
+    if (f.pin) { const pin = f.pin.value === '' ? null : Number(f.pin.value); if (pin !== (o.pin ?? null)) changes.pin = pin; }
+    if (f.room && f.room.value !== roomOf(o)) { startMove(o, changes, f.room.value); return; }
+    if (!Object.keys(changes).length) { closeEditor(); return; }
+    status.textContent = 'Saving on the node…'; status.className = 'form-status';
+    try {
+      await ask({ type: 'appliance', op: 'update', id: o.id, appliance: changes });
+      const what = [changes.name && `renamed from ${quote(o.name)}`, changes.kind && KIND_WORD[changes.kind].toLowerCase(), 'pin' in changes && (changes.pin == null ? 'not wired yet' : `on GPIO ${changes.pin}`)].filter(Boolean).join(', ');
+      addLog(`Changed ${quote(name)}`, cap(what), false, 'app');
+      closeEditor();
+    } catch (err) {
+      status.textContent = `${err.message}.`; status.className = 'form-status err';
+    }
+  }
+
+  // moving a placed appliance: go to the room (its own, or the new one), then tap where it stands
+  function startMove(o, changes = {}, toRoom = roomOf(o)) {
+    applEditing = null; applKey = '';
+    const go = () => placeAgain(o.id, changes);
+    if (view?.name === 'room' && roomId === toRoom) go();
+    else { afterRoute = go; location.hash = `#/room/${toRoom}`; }
+  }
+  function placeAgain(id, changes) {
+    const o = S()?.outputs.find((x) => x.id === id);
+    if (!o?.fixture || !canAdd()) return;
+    Scene.stopPlacing();
+    const label = changes.name || o.name, here = roomOf(o) === roomId;
+    moving = { id, changes };
+    bind('addTitle').textContent = `Move ${label}`;
+    setAddStep('place');
+    bind('addCancel').textContent = 'Cancel';
+    addForm.hidden = false;
+    addWrap.classList.add('adding');
+    bind('addHint').textContent = `Tap the floor where ${quote(label)} goes${here ? '' : ` in ${inRoom(roomId)}`}. Arrow keys and Enter work too.`;
+    Scene.place(o.fixture.type, {
+      ...(here ? { x: o.fixture.x, y: o.fixture.y } : {}),
+      onPlace: async (x, y) => {
+        const status = bind('addStatus');
+        status.textContent = 'Saving on the node…'; status.className = 'form-status';
+        try {
+          await ask({ type: 'appliance', op: 'update', id, appliance: { ...changes, fixture: { x, y }, ...(here ? {} : { room: roomId }) } });
+          addLog(`Moved ${quote(label)}`, here ? `Within ${inRoom(roomId)}` : `To ${inRoom(roomId)}`, false, 'app');
+          closeAddForm(false);
+        } catch (err) {
+          placeAgain(id, changes);                          // stay in placing, so another tap can try again
+          status.textContent = `${err.message}.`; status.className = 'form-status err';
+        }
+      },
+      onCancel: () => closeAddForm(false),
+    });
+  }
+
+  // "Add an appliance": which room? then that room's add form
+  function setRoomPicker(open) {
+    const box = bind('applRooms');
+    if (!box) return;
+    box.hidden = !open;
+    bind('applAdd').setAttribute('aria-expanded', String(open));
+    if (!open) return;
+    const outs = S()?.outputs || [];
+    bind('applRoomGrid').innerHTML = ORDER.map((id) => {
+      const n = outs.filter((o) => roomOf(o) === id).length;
+      return `<button class="appl-room-btn" type="button" data-room="${id}">${esc(ROOMS[id].name)}<span>${n ? `${n} ${n === 1 ? 'appliance' : 'appliances'}` : 'Nothing yet'}</span></button>`;
+    }).join('');
+    bind('applRoomGrid').querySelector('button')?.focus();
+  }
+  bind('applAdd').addEventListener('click', () => setRoomPicker(bind('applRooms').hidden));
+  bind('applRooms').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-room]');
+    if (!b) return;
+    setRoomPicker(false);
+    afterRoute = () => openAddForm();
+    location.hash = `#/room/${b.dataset.room}`;
+  });
+  bind('applRooms').addEventListener('keydown', (e) => { if (e.key === 'Escape') { setRoomPicker(false); bind('applAdd').focus(); } });
+
+  const applList = bind('applList');
+  applList.addEventListener('change', (e) => {
+    const sw = e.target.closest('.switch');
+    if (sw) { setOutput(sw.closest('.appl').dataset.id, { on: sw.checked }); return; }
+    const form = e.target.closest('.appl-form');
+    if (form) syncApplForm(form);
+  });
+  applList.addEventListener('input', (e) => { const form = e.target.closest('.appl-form'); if (form) form.querySelector('.form-status').textContent = ''; });
+  applList.addEventListener('submit', (e) => { e.preventDefault(); saveConfig(e.target); });
+  applList.addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target.closest('.appl-form')) { e.preventDefault(); closeEditor(); } });
+  applList.addEventListener('click', (e) => {
+    const card = e.target.closest('.appl'), id = card?.dataset.id;
+    if (!id) return;
+    if (e.target.closest('[data-cfg]')) {
+      if (applEditing === id) { closeEditor(); return; }
+      applEditing = id; applKey = '';
+      renderAppliances();
+      const input = applList.querySelector('.appl-form input[name="name"]');
+      input?.focus({ preventScroll: true }); input?.select();
+      input?.closest('.appl').scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+      return;
+    }
+    if (e.target.closest('[data-cfg-cancel]')) { closeEditor(); return; }
+    const o = S()?.outputs.find((x) => x.id === id);
+    if (e.target.closest('[data-move]') && o) {
+      const form = card.querySelector('.appl-form'), name = form.elements.name.value.trim();
+      startMove(o, name && name !== o.name ? { name } : {});
+      return;
+    }
+    const b = e.target.closest('[data-remove]');
+    if (!b || !o) return;
+    if (b.dataset.confirm !== 'true') {                // two steps, so a stray tap removes nothing
+      b.dataset.confirm = 'true'; b.textContent = 'Tap again to remove';
+      setTimeout(() => { if (b.isConnected) { b.dataset.confirm = 'false'; b.textContent = 'Remove'; } }, 3500);
+      return;
+    }
+    ask({ type: 'appliance', op: 'remove', id })
+      .then(() => { addLog(`Removed ${quote(o.name)}`, `From ${inRoom(roomOf(o))}`, false, 'app'); applEditing = null; applKey = ''; renderAppliances(); })
+      .catch((err) => { const s = card.querySelector('.form-status'); if (s) { s.textContent = `${err.message}.`; s.className = 'form-status err'; } });
   });
 
   // ------------------------------------------------------------------ typed or spoken commands
@@ -1561,16 +1802,16 @@
   });
 
   // ------------------------------------------------------------------ routes
-  //   #/             the whole house       #/room/<id>   one room       #/connection
+  //   #/             the whole house       #/room/<id>   one room       #/appliances       #/connection
   // House → room: the camera flies into the room first, then the room's own view takes over.
   // Room → house: the house starts on that room and flies back out.
-  const views = { overview: 'Home', room: 'Room', connection: 'Connection' };
+  const views = { overview: 'Home', room: 'Room', appliances: 'Appliances', connection: 'Connection' };
   let view = null, routing = 0;
   const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   function parseRoute() {
     const m = location.hash.match(/^#\/room\/([a-z0-9_]+)$/);
     if (m && ROOMS[m[1]] && !ROOMS[m[1]].passive) return { name: 'room', room: m[1] };
-    return { name: location.hash === '#/connection' ? 'connection' : 'overview' };
+    return { name: location.hash === '#/connection' ? 'connection' : location.hash === '#/appliances' ? 'appliances' : 'overview' };
   }
   function showView(name) {
     // (the body carries data-view too, for the styles: it's not one of the views)
@@ -1591,13 +1832,16 @@
     showView(next.name);
     view = next;
     document.title = `${next.name === 'room' ? ROOMS[next.room].name : views[next.name]} · ES-Wagen Homes`;
-    bind('roomTop').textContent = next.name === 'room' ? ROOMS[next.room].name : next.name === 'overview' ? 'Home' : 'Connection';
+    bind('roomTop').textContent = next.name === 'room' ? ROOMS[next.room].name : views[next.name];
     if (next.name === 'room') {
       const sec = document.querySelector('.roomview');
       sec.classList.remove('arrive'); void sec.offsetWidth; sec.classList.add('arrive');
       renderReadout(); renderRoomView();
       requestAnimationFrame(renderChart);
-    }
+      if (afterRoute) { const then = afterRoute; afterRoute = null; then(); }   // from the Appliances screen: add, or place again
+    } else afterRoute = null;
+    if (next.name === 'appliances') renderAppliances();
+    else setRoomPicker(false);
     if (next.name === 'overview' && sceneMounted) {
       if (prev?.name === 'room') House.zoomOut(prev.room); else House.reset();
     }

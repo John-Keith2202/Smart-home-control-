@@ -68,6 +68,16 @@ Which room an appliance is in comes from the node (`room` on each output, see do
 `firmware/home-node/config.h`). The mock has a whole house of them; a real board shows its outputs in
 the rooms you give them, and the living room for any without one.
 
+### Appliances
+
+The **Appliances** key in the rail (a plug with a plus) lists everything the node switches, room by room,
+each with its switch. **Add an appliance** asks which room it goes in, then opens that room's add form,
+where you pick what it is, name it, choose the pin it's wired to and tap the floor to place it. The
+sliders button on a card configures it: any appliance can be renamed; one added from the app can also be
+made dimmable or on-and-off, moved to another pin (or "not wired yet"), moved within its room or to
+another room (you tap the new spot), and removed. It needs a node that offers `"appliances"` (the mock
+does; see `appliance` in docs/API.md). On other nodes the screen only lists and switches.
+
 ### The cars and the garage
 
 The cars in the carport (a red BMW M4 and a black Toyota Fortuner), the Batmobile in the garage and the

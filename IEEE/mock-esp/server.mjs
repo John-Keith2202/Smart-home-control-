@@ -361,7 +361,54 @@ function onAppliance(socket, msg) {
     broadcast({ type: 'state', state: state() });
     return { ok: true };
   }
+  if (msg.op === 'update') return updateAppliance(socket, msg.id, msg.appliance || {});
   return { ok: false, error: `unknown op "${msg.op}"` };
+}
+// Configure an output: every output can be renamed; one added from the app can also change how it's controlled,
+// which pin drives it, and (a fixture placed on a floor) its room and place. Checked whole before anything changes.
+function updateAppliance(socket, id, a) {
+  const o = outputs.find((x) => x.id === id);
+  if (!o) return { ok: false, error: `no output "${id}"` };
+  const next = {};
+  if (a.name !== undefined) {
+    next.name = clean(a.name, 40);
+    if (!next.name) return { ok: false, error: 'give it a name' };
+  }
+  const only = (what) => ({ ok: false, error: `"${o.name}" is set in the node's config.h: only its name can change from the app (not its ${what})` });
+  if (a.kind !== undefined && a.kind !== o.kind) {
+    if (!o.added) return only('control');
+    if (a.kind !== 'switch' && a.kind !== 'dimmer') return { ok: false, error: 'kind must be "switch" or "dimmer"' };
+    next.kind = a.kind;
+  }
+  if (a.pin !== undefined && a.pin !== o.pin) {
+    if (!o.added) return only('wiring');
+    const pin = a.pin === null ? null : Number(a.pin);
+    if (pin !== null && !freePins().includes(pin)) return { ok: false, error: `GPIO ${a.pin} isn't free on this board` };
+    next.pin = pin;
+  }
+  if (a.room !== undefined && a.room !== o.room) {
+    if (!o.added) return only('room');
+    if (!o.fixture) return { ok: false, error: `"${o.name}" is one of ${o.room}'s own fittings, so it stays in that room` };
+    if (!ROOM_IDS.includes(a.room)) return { ok: false, error: `no room "${a.room}"` };
+    if (!a.fixture) return { ok: false, error: 'say where it goes in the new room: fixture x and y' };
+    next.room = a.room;
+  }
+  if (a.fixture !== undefined) {
+    if (!o.fixture) return { ok: false, error: `"${o.name}" isn't placed on the floor, so it can't move` };
+    const f = a.fixture;
+    if (![f.x, f.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 30)) return { ok: false, error: 'say where it goes: x and y in the room' };
+    next.fixture = { type: o.fixture.type, x: Math.round(f.x * 10) / 10, y: Math.round(f.y * 10) / 10 };
+  }
+  if (!Object.keys(next).length) return { ok: true };
+  const was = o.name;
+  Object.assign(o, next);
+  if (next.kind === 'dimmer' && o.level === undefined) o.level = 100;
+  if (next.kind === 'switch') delete o.level;
+  const what = Object.keys(next).map((k) => ({ name: 'name', kind: 'control', pin: 'wiring', room: 'room', fixture: 'place' })[k]);
+  log(`appliance changed by ${whoIs(socket)}: ${was}${o.name !== was ? ` → ${o.name}` : ''} (${[...new Set(what)].join(', ')})`);
+  record(socket, { kind: 'appliance', op: 'update', name: o.name });
+  broadcast({ type: 'state', state: state() });
+  return { ok: true };
 }
 
 // every second: time rules fire once in their minute; temperature rules fire when the reading crosses the line

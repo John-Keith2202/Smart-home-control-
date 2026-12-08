@@ -106,6 +106,15 @@
       </svg>
       <span>Rooms</span>
     </a>
+    <a class="rail-item key" href="#/appliances" data-route="appliances" title="Appliances">
+      <svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M7.6 3.4v4M13.4 3.4v4" stroke="url(#hn-silver)" stroke-width="1.6"/>
+        <path d="M4.6 7.4h11.8v2.9a5.9 5.9 0 0 1-11.8 0z" fill="url(#hn-silver)"/>
+        <path d="M10.5 16.2v4.4" stroke="url(#hn-silver)" stroke-width="1.6"/>
+        <path d="M18.2 13.4v7M14.7 16.9h7" stroke="url(#hn-gold)" stroke-width="1.9"/>
+      </svg>
+      <span>Appliances</span>
+    </a>
     <a class="rail-item key" href="#/connection" data-route="connection" title="Connection">
       <svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M6.6 8.6a7.6 7.6 0 0 1 10.8 0M9.1 11.1a4.1 4.1 0 0 1 5.8 0" stroke="url(#hn-gold)" stroke-width="1.6"/>
@@ -276,6 +285,25 @@
         </div>
 
         <ul class="room-devices" data-bind="roomDevices" aria-label="Appliances in this room"></ul>
+      </section>
+
+      <!-- ============ Appliances: everything the node switches, room by room; add one, or set one up (js/app.js) -->
+      <section class="appliances" data-view="appliances" hidden aria-labelledby="appl-h">
+        <div class="appl-head">
+          <div>
+            <h2 class="page-title" id="appl-h">Appliances</h2>
+            <p class="page-sub" data-bind="applSub">Everything the node switches, room by room.</p>
+          </div>
+          <button class="btn primary appl-add" type="button" data-bind="applAdd" aria-expanded="false" aria-controls="appl-rooms" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            Add an appliance
+          </button>
+        </div>
+        <div class="appl-rooms card" id="appl-rooms" data-bind="applRooms" hidden>
+          <p class="appl-rooms-q">Which room is it going in?</p>
+          <div class="appl-room-grid" data-bind="applRoomGrid"></div>
+        </div>
+        <div class="appl-list" data-bind="applList"></div>
       </section>
 
       <!-- ============ Connection -->

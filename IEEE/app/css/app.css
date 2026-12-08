@@ -43,7 +43,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 14px/20px var
 h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
 svg { display: block; }
-button, input { font: inherit; color: inherit; }
+button, input, select { font: inherit; color: inherit; }
 a { color: inherit; text-decoration: none; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; border-radius: 8px; }
@@ -658,6 +658,43 @@ body.panel-open .panel-key { visibility: hidden; }
 .how b { font-weight: 500; }
 .how p { margin-top: 2px; color: var(--muted); }
 
+/* ---------- appliances screen: every appliance, room by room; add one or set one up ---------- */
+.appliances { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 32px 4px 24px 0; max-width: 980px; }
+.appl-head { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+.appl-add svg { width: 18px; height: 18px; }
+.appl-rooms { margin-top: 16px; background: rgba(29, 24, 22, 0.88); }
+.appl-rooms-q { margin-bottom: 10px; font-weight: 500; }
+.appl-room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.appl-room-btn { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, 0.04); text-align: left; font-weight: 500; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease, transform 120ms var(--ease-out); }
+.appl-room-btn span { color: var(--muted); font-size: 12px; line-height: 16px; font-weight: 400; }
+.appl-room-btn:hover { border-color: rgba(53, 223, 197, 0.6); background: rgba(53, 223, 197, 0.08); }
+.appl-room-btn:active { transform: scale(0.98); }
+.appl-list { display: grid; gap: 22px; margin-top: 24px; }
+.appl-room-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.appl-room-head h3 { font-size: 15px; line-height: 20px; font-weight: 500; }
+.appl-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.appl { padding: 12px 14px; border-radius: var(--r-card); background: rgba(29, 24, 22, 0.88); }
+.appl:has(.appl-form) { grid-column: 1 / -1; box-shadow: inset 0 0 0 1px rgba(53, 223, 197, 0.35); }
+.appl-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; }
+.appl .dev-glyph { width: 44px; height: 44px; background: rgba(255, 255, 255, 0.07); }
+.appl[data-on="true"] .dev-glyph { color: var(--warm); }
+.appl[data-kind="fan"][data-on="true"] .dev-glyph { color: var(--teal); }
+.appl-meta { color: var(--muted); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.appl-cfg svg { width: 20px; height: 20px; }
+.appl-cfg[aria-expanded="true"] { background: var(--teal); color: var(--teal-ink); }
+.appl-form { margin-top: 12px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.appl-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 12px; }
+.appl-fields .wide { grid-column: 1 / -1; }
+.appl-fields .f-label { display: block; margin: 12px 0 6px; }
+.appl-form .input { width: 100%; height: 40px; padding: 0 12px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; background: rgba(0, 0, 0, 0.28); }
+.appl-fixed { display: flex; flex-direction: column; justify-content: center; min-height: 40px; }
+.appl-fixed small { color: var(--muted); font-size: 12px; line-height: 16px; }
+.appl-note { margin-top: 10px; color: var(--muted); font-size: 12px; line-height: 16px; }
+.appl-form .form-status { margin-top: 8px; font-size: 13px; }
+.appl-form .form-status:empty { display: none; }
+.appl-form .f-actions { flex-wrap: wrap; align-items: center; margin-top: 14px; }
+.appl-form .a-remove { margin-left: auto; font-size: 13px; }
+
 /* ---------- tablet: the side column moves under the room ---------- */
 @media (max-width: 1180px) {
   .panel-frame { grid-template-columns: minmax(0, 1fr); height: auto; overflow: visible; }
@@ -674,9 +711,9 @@ body.panel-open .panel-key { visibility: hidden; }
   /* phone: the keys float along the bottom as glass pills, no bar behind them */
   .rail { position: fixed; z-index: 10; top: auto; left: 0; right: 0; bottom: 0; flex-direction: row; justify-content: center; gap: 10px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); }
   .rail-mark { display: none; }
-  .rail-item { flex: 1 1 0; width: auto; min-width: 0; max-width: 150px; height: 50px; display: flex; justify-content: center; gap: 8px; padding: 0 10px; border-radius: 16px; }   /* three share the width: 390px phones fit */
-  .rail-item svg { width: 26px; height: 26px; }
-  .rail-item span { position: static; width: auto; height: auto; clip-path: none; font-weight: 500; }
+  .rail-item { flex: 1 1 0; width: auto; min-width: 0; max-width: 150px; height: 56px; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 4px; border-radius: 16px; }   /* four share the width, label under the glyph: 360px phones fit */
+  .rail-item svg { width: 24px; height: 24px; }
+  .rail-item span { position: static; width: auto; height: auto; clip-path: none; font-size: 11px; line-height: 14px; font-weight: 500; }
   .panel-frame { border-radius: 0; min-height: 100svh; }   /* runs to the bottom edge: the pills float over it */
   .stage { padding: 16px 16px calc(92px + env(safe-area-inset-bottom)); }
   .stage-top > .pill { display: none; }
@@ -709,6 +746,10 @@ body.panel-open .panel-key { visibility: hidden; }
   .panel-scrim { display: block; position: fixed; z-index: 39; inset: 0 0 76px; background: rgba(10, 8, 7, 0.5); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); opacity: 0; pointer-events: none; transition: opacity 300ms ease; }
   body.panel-open .panel-scrim { opacity: 1; }
   .conn-grid { grid-template-columns: minmax(0, 1fr); }
+  .appliances { padding: 20px 0 0; overflow: visible; }
+  .appl-cards, .appl-fields { grid-template-columns: minmax(0, 1fr); }
+  .appl { scroll-margin-bottom: calc(96px + env(safe-area-inset-bottom)); }   /* an opened card scrolls clear of the bottom keys */
+  .appl-add { width: 100%; height: 46px; }
   .cmd-btn { width: 44px; height: 44px; margin-left: auto; }
   .cmd-pop { top: 76px; left: 16px; right: 16px; width: auto; }
 }
