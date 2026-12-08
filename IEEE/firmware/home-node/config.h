@@ -5,7 +5,7 @@
 // ----------------------------------------------------------------- identity
 #define NODE_NAME      "Living room"   // shown as the room name in the app
 #define HOSTNAME       "homenode"      // reachable as http://homenode.local (mDNS)
-#define FW_VERSION     "0.2.0"
+#define FW_VERSION     "0.3.0"
 
 // ----------------------------------------------------------------- Wi-Fi
 // Credentials live in secrets.h (copy secrets.example.h → secrets.h; never commit secrets.h).
@@ -28,7 +28,17 @@
 #define PWM_FREQ_HZ      5000
 #define PWM_BITS         8             // duty 0–255
 
-enum OutputKind : uint8_t { KIND_SWITCH, KIND_DIMMER };
+// ----------------------------------------------------------------- RGB LED (the app's background follows its colour)
+// A 4-pin RGB LED, each colour leg through its own resistor (about 220 Ω) to the pins below, common leg to GND.
+// It's the "rgb" output in the list further down: the app gets a colour picker for it, and while it's on, every
+// phone's background takes its colour. GPIO 14 pulses at boot, so the blue leg may flash once on reset.
+#define RGB_PIN_R        16
+#define RGB_PIN_G        17
+#define RGB_PIN_B        14
+#define RGB_COMMON_ANODE false         // true for a common-anode LED (common leg to 3.3 V)
+#define RGB_START_COLOR  0x35DFC5      // the colour it has at boot (the app's teal); 0xRRGGBB
+
+enum OutputKind : uint8_t { KIND_SWITCH, KIND_DIMMER, KIND_RGB };
 
 struct Output {
   const char* id;     // used in the API: /api/outputs/<id>
@@ -36,18 +46,19 @@ struct Output {
   OutputKind  kind;
   uint8_t     pin;
   bool        on;     // state at boot
-  uint8_t     level;  // 0–100, dimmers only
+  uint8_t     level;  // 0–100, dimmers and the RGB LED (its brightness)
   const char* room;   // where it is in the house: living, dining, kitchen, garage, hall, bed1, bed2, bed3, bath
                       // (left out, or a room the app doesn't know: living). The app puts it in that room's view.
   const char* by = "boot";      // who changed it last: boot | app | automation (set by the firmware)
   uint32_t    changedAt = 0;    // millis() of that change
+  uint32_t    color = RGB_START_COLOR;   // 0xRRGGBB, the RGB LED only (its pins are RGB_PIN_R/G/B; "pin" is the red one)
 };
 
 // Add, remove or rename outputs here; the app builds its controls from this list.
 // One node drives the whole house: the app shows each output in its room. These ids are the ones the
 // app has a drawing for (docs/API.md, "room"); any other id still gets a control in its room.
 // Pins: all safe for output on an ESP32 (no strapping, flash or input-only pins; 4 is the DHT22).
-// Still free: 14 (pulses at boot, avoid for relays), 16 and 17 (not on WROVER modules).
+// 16, 17 and 14 are the RGB LED's (16 and 17 aren't on WROVER modules: move it to other pins there).
 static Output OUTPUTS[] = {
   { "light",         "Ceiling light",     KIND_SWITCH, 26, false, 0,  "living" },
   { "lamp",          "Surround lighting", KIND_DIMMER, 25, false, 60, "living" },  // 12 V LED strip
@@ -60,6 +71,7 @@ static Output OUTPUTS[] = {
   { "bed2_light",    "Ceiling light",     KIND_SWITCH, 22, false, 0,  "bed2" },
   { "bed3_light",    "Ceiling light",     KIND_SWITCH, 23, false, 0,  "bed3" },
   { "bath_light",    "Bathroom light",    KIND_SWITCH, 32, false, 0,  "bath" },
+  { "rgb",           "Mood light",        KIND_RGB,    RGB_PIN_R, false, 100, "living" },  // RGB LED, pins above
 };
 static const size_t OUTPUT_COUNT = sizeof(OUTPUTS) / sizeof(OUTPUTS[0]);
 

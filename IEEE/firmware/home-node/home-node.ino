@@ -1,11 +1,11 @@
 // HomeNode firmware — ESP32 (Arduino core 3.x)
 //
-// One ESP32 per room. It joins your Wi-Fi, reads a temperature/humidity sensor, drives relays and a
-// PWM dimmer, and serves the web app plus a small API on port 80 (full contract in docs/API.md):
+// One ESP32 per room. It joins your Wi-Fi, reads a temperature/humidity sensor, drives relays, a
+// PWM dimmer and an RGB LED (whose colour the app's background follows), and serves the web app plus a small API on port 80 (full contract in docs/API.md):
 //
 //   GET  /api/state           full state (node, sensors, outputs, comfort band)
 //   GET  /api/history         the last hour of samples, oldest first
-//   POST /api/outputs/<id>    {"on":true} | {"level":40} | both
+//   POST /api/outputs/<id>    {"on":true} | {"level":40} | {"color":"#ff3366"} (the RGB LED) | any of them
 //   WS   /ws                  pushes hello/state/telemetry/sample/people/automations;
 //                             accepts set/ping/get/identify/automation (people_automations.h)
 //   /                         the app, from LittleFS (upload the data/ folder)
@@ -60,10 +60,20 @@ void pushHistory(float t, float h) {
 static float round1(float v) { return roundf(v * 10.0f) / 10.0f; }
 
 // ----------------------------------------------------------------- outputs → pins
+static const uint8_t RGB_PINS[3] = { RGB_PIN_R, RGB_PIN_G, RGB_PIN_B };
+
 void applyOutput(const Output& o) {
   if (o.kind == KIND_SWITCH) {
     bool level = o.on ^ RELAY_ACTIVE_LOW;   // active-low relays switch on at LOW
     digitalWrite(o.pin, level ? HIGH : LOW);
+  } else if (o.kind == KIND_RGB) {
+    // each channel's 0–255 scaled by the brightness (level); a common-anode LED lights at LOW, so invert
+    uint32_t maxDuty = (1u << PWM_BITS) - 1;
+    for (int k = 0; k < 3; k++) {
+      uint32_t c = (o.color >> (16 - 8 * k)) & 0xFF;
+      uint32_t duty = o.on ? c * o.level * maxDuty / (255u * 100u) : 0;
+      ledcWrite(RGB_PINS[k], RGB_COMMON_ANODE ? maxDuty - duty : duty);
+    }
   } else {
     uint32_t maxDuty = (1u << PWM_BITS) - 1;
     uint32_t duty = o.on ? (uint32_t)o.level * maxDuty / 100 : 0;
@@ -78,26 +88,42 @@ Output* findOutput(const char* id) {
   return nullptr;
 }
 
-// Same rules as the mock: level 0–100, dimmers only; a level without "on" switches on when > 0;
-// "on" keeps the last level, or 100 if that was 0.
+// "#rrggbb" → 0xRRGGBB; false if it isn't one
+static bool parseColor(const char* s, uint32_t& out) {
+  if (!s || s[0] != '#' || strlen(s) != 7) return false;
+  for (int i = 1; i < 7; i++) if (!isxdigit((unsigned char)s[i])) return false;
+  out = strtoul(s + 1, nullptr, 16);
+  return true;
+}
+static void colorHex(uint32_t c, char out[8]) { snprintf(out, 8, "#%06lx", (unsigned long)(c & 0xFFFFFF)); }
+
+// Same rules as the mock: level 0–100, dimmers and the RGB LED only; a level without "on" switches on when > 0;
+// "on" keeps the last level, or 100 if that was 0. "color" ("#rrggbb", the RGB LED only) without "on" switches it on.
 // Returns nullptr on success, or an error message.
 const char* applyCommand(Output& o, JsonVariantConst cmd) {
   bool hasOn = cmd["on"].is<bool>();
   bool hasLevel = !cmd["level"].isNull();
-  if (!hasOn && !hasLevel) return "send \"on\" or \"level\"";
+  bool hasColor = !cmd["color"].isNull();
+  if (!hasOn && !hasLevel && !hasColor) return "send \"on\", \"level\" or \"color\"";
+  uint32_t color = o.color;
+  if (hasColor) {
+    if (o.kind != KIND_RGB) return "this output has no colour";
+    if (!parseColor(cmd["color"].as<const char*>(), color)) return "color must be \"#rrggbb\"";
+  }
   if (hasLevel) {
-    if (o.kind != KIND_DIMMER) return "this output is not a dimmer";
+    if (o.kind == KIND_SWITCH) return "this output is not a dimmer";
     int lv = cmd["level"].as<int>();
     if (lv < 0 || lv > 100) return "level must be 0-100";
     o.level = lv;
     if (!hasOn) o.on = lv > 0;
   }
+  if (hasColor) { o.color = color; if (!hasOn && !hasLevel) o.on = true; }   // picking a colour lights it
   if (hasOn) o.on = cmd["on"].as<bool>();
-  if (o.kind == KIND_DIMMER && o.on && o.level == 0) o.level = 100;   // "on" after being slid to 0: light up
+  if (o.kind != KIND_SWITCH && o.on && o.level == 0) o.level = 100;   // "on" after being slid to 0: light up
   o.by = "app";
   o.changedAt = millis();
   applyOutput(o);
-  Serial.printf("set %s on=%d level=%d\n", o.id, o.on, o.level);
+  Serial.printf("set %s on=%d level=%d color=%06lx\n", o.id, o.on, o.level, (unsigned long)o.color);
   return nullptr;
 }
 
@@ -105,10 +131,16 @@ const char* applyCommand(Output& o, JsonVariantConst cmd) {
 void writeOutput(JsonObject j, const Output& o) {
   j["id"] = o.id;
   j["name"] = o.name;
-  j["kind"] = o.kind == KIND_DIMMER ? "dimmer" : "switch";
+  j["kind"] = o.kind == KIND_DIMMER ? "dimmer" : o.kind == KIND_RGB ? "rgb" : "switch";
   j["pin"] = o.pin;
   j["on"] = o.on;
-  if (o.kind == KIND_DIMMER) j["level"] = o.level;
+  if (o.kind != KIND_SWITCH) j["level"] = o.level;
+  if (o.kind == KIND_RGB) {
+    char hex[8]; colorHex(o.color, hex);
+    j["color"] = hex;
+    JsonArray pins = j["pins"].to<JsonArray>();
+    for (uint8_t p : RGB_PINS) pins.add(p);
+  }
   j["room"] = o.room ? o.room : "living";
   j["by"] = o.by;
   j["changed_ago_s"] = (millis() - o.changedAt) / 1000;
@@ -164,6 +196,7 @@ void broadcastChange(const Output& o, const char* req, const char* rule) {
   JsonObject c = doc["change"].to<JsonObject>();
   c["output"] = o.id;
   c["on"] = o.on;
+  if (o.kind == KIND_RGB) { char hex[8]; colorHex(o.color, hex); c["color"] = hex; }
   c["by"] = o.by;
   if (req && *req) c["req"] = req;
   if (rule && *rule) c["rule"] = rule;
@@ -179,7 +212,7 @@ static void autoSwitch(const char* output, bool on, uint16_t rule) {
   Output* o = findOutput(output);
   if (!o) return;
   o->on = on;
-  if (o->kind == KIND_DIMMER && on && o->level == 0) o->level = 100;
+  if (o->kind != KIND_SWITCH && on && o->level == 0) o->level = 100;
   o->by = "automation";
   o->changedAt = millis();
   applyOutput(*o);
@@ -211,7 +244,7 @@ void handleWsMessage(AsyncWebSocketClient* client, uint8_t* data, size_t len) {
       else {
         writeOutput(out["output"].to<JsonObject>(), *o);
         broadcastChange(*o, in["req"] | "", nullptr);
-        pa::recordOutput(client->id(), o->id, o->on, (o->kind == KIND_DIMMER && !in["level"].isNull()) ? o->level : -1);
+        pa::recordOutput(client->id(), o->id, o->on, (o->kind != KIND_SWITCH && !in["level"].isNull()) ? o->level : -1);
       }
     } else {
       out["type"] = "error"; out["req"] = in["req"]; out["error"] = "unknown type";
@@ -223,10 +256,10 @@ void handleWsMessage(AsyncWebSocketClient* client, uint8_t* data, size_t len) {
 
 void onWsEvent(AsyncWebSocket*, AsyncWebSocketClient* client, AwsEventType type, void* arg, uint8_t* data, size_t len) {
   if (type == WS_EVT_CONNECT) {
-    Serial.printf("ws #%u connected from %s\n", client->id(), client->remoteIP().toString().c_str());
+    Serial.printf("ws #%u connected from %s\n", (unsigned)client->id(), client->remoteIP().toString().c_str());
     client->text(stateMessage("hello", client->id()));
   } else if (type == WS_EVT_DISCONNECT) {
-    Serial.printf("ws #%u gone\n", client->id());
+    Serial.printf("ws #%u gone\n", (unsigned)client->id());
     pa::leave(client->id());
   } else if (type == WS_EVT_DATA) {
     pa::heard(client->id());
@@ -359,6 +392,7 @@ void setup() {
   for (size_t i = 0; i < OUTPUT_COUNT; i++) {
     Output& o = OUTPUTS[i];
     if (o.kind == KIND_SWITCH) pinMode(o.pin, OUTPUT);
+    else if (o.kind == KIND_RGB) for (uint8_t p : RGB_PINS) ledcAttach(p, PWM_FREQ_HZ, PWM_BITS);
     else ledcAttach(o.pin, PWM_FREQ_HZ, PWM_BITS);
     applyOutput(o);
   }

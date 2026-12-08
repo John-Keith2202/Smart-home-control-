@@ -174,6 +174,20 @@ a different name.
 | Relay: ceiling light | 26 | active-low by default (`RELAY_ACTIVE_LOW`) |
 | Relay: fan | 27 | |
 | Surround lighting, 12 V LED strip (PWM) | 25 | through a logic-level MOSFET, never straight from the pin |
+| Relay: dining room pendant | 33 | |
+| Relay: kitchen island lights | 13 | |
+| Relay: garage light | 18 | |
+| Relay: hall step lights | 19 | |
+| Relay: bedroom 1 bedside lamps | 21 | |
+| Relay: bedroom 2 ceiling light | 22 | |
+| Relay: bedroom 3 ceiling light | 23 | |
+| Relay: bathroom light | 32 | |
+| RGB LED (common cathode): red / green / blue | 16 / 17 / 14 | each leg through its own ~220 Ω resistor, common leg to GND. The app's background follows its colour |
+
+One board drives every room: each output in `config.h` says which room it's in, and the app shows it
+there. Drop the ones you haven't wired, or change their pins. The RGB LED's pins are `RGB_PIN_R/G/B` in
+`config.h` (set `RGB_COMMON_ANODE` for a common-anode LED); GPIO 16 and 17 aren't on WROVER modules, so move it
+there. GPIO 14 pulses at boot, so the blue leg may blink once on reset.
 
 Mains wiring through relays is dangerous: use proper relay modules and enclosures, and test with
 low-voltage loads (LEDs, a 12 V fan) first.

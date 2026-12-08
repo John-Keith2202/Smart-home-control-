@@ -32,7 +32,9 @@ A node that lets people add appliances from the app also sends `"features": ["ap
     { "id": "light", "name": "Ceiling light", "kind": "switch", "pin": 26, "room": "living", "on": true,
       "by": "app", "changed_ago_s": 40 },
     { "id": "lamp",  "name": "Surround lighting", "kind": "dimmer", "pin": 25, "room": "living", "on": true, "level": 60,
-      "by": "boot", "changed_ago_s": 5234 }
+      "by": "boot", "changed_ago_s": 5234 },
+    { "id": "rgb",   "name": "Mood light", "kind": "rgb", "pin": 16, "pins": [16, 17, 14], "room": "living", "on": true,
+      "level": 100, "color": "#ff3366", "by": "app", "changed_ago_s": 12 }
   ],
   "voice": {
     "ready": true, "wake_word": "Hi ESP", "listening": false, "heard": 3,
@@ -69,6 +71,10 @@ A node that lets people add appliances from the app also sends `"features": ["ap
   `garage_light`, `stair_lights`, `nook_light` (hall), `bed1_light`, `bed1_ac`, `bed2_light`, `bed2_lamp`, `bed3_light`, `bed3_ac`,
   `bath_light`. Any other output still gets a control in its room.
   The temperature sensor is in the living room.
+- `outputs[].kind` is `switch`, `dimmer` or `rgb`. An `rgb` output is an RGB LED: `level` is its brightness,
+  `color` is `"#rrggbb"` (lower case), and `pins` are its red, green and blue pins (`pin` is the red one).
+  The app gives it a colour picker, and while it's on, the app's background takes its colour (times its
+  brightness), so every phone shows the colour the board shows.
 - `outputs[].by` says who changed the output last: `boot`, `app`, `voice`, `button`, `automation` or
   `restored` (put back after a power cut). `changed_ago_s` says when.
 - `voice` is only present on nodes with voice control. `ready` is `false` when the speech engine did not
@@ -96,11 +102,12 @@ A node that lets people add appliances from the app also sends `"features": ["ap
 | --- | --- | --- | --- |
 | GET | `/api/state` | | the state object |
 | GET | `/api/history` | | `{"interval_s":30,"samples":[[24.1,57.9], …]}` oldest first, up to 120 (one hour); empty without a sensor |
-| POST | `/api/outputs/<id>` | `{"on":true}`, `{"level":40}` or both | `{"ok":true,"output":{…}}`, or `400 {"ok":false,"error":"…"}` |
+| POST | `/api/outputs/<id>` | `{"on":true}`, `{"level":40}`, `{"color":"#ff3366"}`, or several | `{"ok":true,"output":{…}}`, or `400 {"ok":false,"error":"…"}` |
 
-Rules for a command: `level` is only for dimmers and must be 0–100; a `level` without `on` switches the
+Rules for a command: `level` is only for dimmers and RGB LEDs and must be 0–100; a `level` without `on` switches the
 dimmer on when it is above 0 and off at 0; `on` on a dimmer keeps its last level, or goes to 100 if
-that was 0 (so a dimmer slid to 0 and switched on lights up).
+that was 0 (so a dimmer slid to 0 and switched on lights up). `color` is only for RGB LEDs and must be
+`"#rrggbb"`; a `color` without `on` or `level` switches the LED on.
 
 CORS is open (`Access-Control-Allow-Origin: *`) so an app opened from another address can call the node.
 
@@ -111,7 +118,7 @@ CORS is open (`Access-Control-Allow-Origin: *`) so an app opened from another ad
 | `type` | When | Fields |
 | --- | --- | --- |
 | `hello` | right after connecting | `state`, `you` (this connection's id in `people`) |
-| `state` | whenever an output changes, whoever changed it | `state`, `change: { output, on, by, req?, rule? }` (`rule` is the automation's id when `by` is `automation`) |
+| `state` | whenever an output changes, whoever changed it | `state`, `change: { output, on, color?, by, req?, rule? }` (`color` for an RGB LED; `rule` is the automation's id when `by` is `automation`) |
 | `people` | someone connected, said their name, left, or switched something | `people` |
 | `automations` | an automation was added, removed, paused, resumed or ran | `automations`, `change: { op, id, by?, name?, enabled? }`; `op` is `add`, `remove`, `enable` or `ran` |
 | `telemetry` | every 2 s | `node: { rssi, uptime_s }`, and `sensors` on nodes with a sensor |
@@ -130,7 +137,7 @@ app logs it as a change from another phone. A voice command arrives as a `voice`
 
 | `type` | Fields | Answer |
 | --- | --- | --- |
-| `set` | `req`, `output`, and `on` and/or `level` | `ack` to the sender, `state` with `change` to everyone |
+| `set` | `req`, `output`, and any of `on`, `level`, `color` | `ack` to the sender, `state` with `change` to everyone |
 | `ping` | `req`, `t` (any number; the app sends `performance.now()`) | `pong` with the same `t` |
 | `get` | | `state` |
 | `identify` | `name` (may be empty, ≤ 24 characters), `device` (e.g. `"iPhone"`), `key` (a random id this browser keeps), `time` (ms since 1970), `tz_min` (minutes east of UTC) | `people` to everyone. The app sends it on every connect and when the name changes. A node without a clock sets it from `time` and `tz_min` |
@@ -146,6 +153,6 @@ dropped and its person shown as left.
 ## Versioning
 
 `proto` goes up when a change would break an older app. Adding a field is not a break. In v1 so far:
-`by`, `changed_ago_s`, `change`, `voice`, `node.board`, `sensor: "none"`, `people`, `automations`,
+`by`, `changed_ago_s`, `change`, `kind: "rgb"` with `color` and `pins`, `voice`, `node.board`, `sensor: "none"`, `people`, `automations`,
 `clock`, `hello.you` and the `identify` and `automation` messages were added after the first version;
 an app that ignores them still works, and a node that doesn't know them answers `error`.

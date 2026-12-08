@@ -55,6 +55,7 @@ const outputs = (VOICE
       { id: 'light', name: 'Ceiling light', kind: 'switch', pin: 26, room: 'living', on: true },
       { id: 'lamp', name: 'Surround lighting', kind: 'dimmer', pin: 25, room: 'living', on: true, level: 60 },
       { id: 'fan', name: 'Fan', kind: 'switch', pin: 27, room: 'living', on: false },
+      { id: 'rgb', name: 'Mood light', kind: 'rgb', pin: 16, pins: [16, 17, 14], room: 'living', on: false, level: 100, color: '#35dfc5' },
       { id: 'dining_light', name: 'Pendant', kind: 'dimmer', pin: 14, room: 'dining', on: false, level: 70 },
       { id: 'kitchen_light', name: 'Island lights', kind: 'switch', pin: 12, room: 'kitchen', on: true },
       { id: 'hood', name: 'Cooker hood', kind: 'switch', pin: 13, room: 'kitchen', on: false },
@@ -130,23 +131,29 @@ function state() {
 
 // Change an output, from any source. Same rules as the firmware: unknown id → error; level 0–100;
 // a dimmer with level > 0 is on; "on" on a dimmer keeps its last level (or 100 if that was 0, so it lights).
+// "color" ("#rrggbb") is for the RGB LED only, and without "on" it switches the LED on.
 function applyCommand(id, body, by = 'app', req = undefined, rule = undefined) {
   const out = outputs.find((o) => o.id === id);
   if (!out) return { ok: false, error: `no output "${id}"` };
-  if (body.on === undefined && body.level === undefined) return { ok: false, error: 'send "on" or "level"' };
+  if (body.on === undefined && body.level === undefined && body.color === undefined) return { ok: false, error: 'send "on", "level" or "color"' };
+  if (body.color !== undefined) {
+    if (out.kind !== 'rgb') return { ok: false, error: `"${id}" has no colour` };
+    if (typeof body.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(body.color)) return { ok: false, error: 'color must be "#rrggbb"' };
+  }
   if (body.level !== undefined) {
-    if (out.kind !== 'dimmer') return { ok: false, error: `"${id}" is not a dimmer` };
+    if (out.kind === 'switch') return { ok: false, error: `"${id}" is not a dimmer` };
     const lv = Math.round(Number(body.level));
     if (!Number.isFinite(lv) || lv < 0 || lv > 100) return { ok: false, error: 'level must be 0–100' };
     out.level = lv;
     if (body.on === undefined) out.on = lv > 0;
   }
+  if (body.color !== undefined) { out.color = body.color.toLowerCase(); if (body.on === undefined && body.level === undefined) out.on = true; }
   if (typeof body.on === 'boolean') out.on = body.on;
-  if (out.kind === 'dimmer' && out.on && !out.level) out.level = 100;   // "on" after being slid to 0: light up
+  if (out.kind !== 'switch' && out.on && !out.level) out.level = 100;   // "on" after being slid to 0: light up
   out.by = by;
   out.changedAt = Date.now();
-  log(`${id} ${out.on ? 'ON' : 'OFF'}${out.level !== undefined ? ` ${out.level}%` : ''} (${by})`);
-  broadcast({ type: 'state', state: state(), change: { output: id, on: out.on, by, ...(req ? { req } : {}), ...(rule ? { rule } : {}) } });
+  log(`${id} ${out.on ? 'ON' : 'OFF'}${out.level !== undefined ? ` ${out.level}%` : ''}${out.color ? ` ${out.color}` : ''} (${by})`);
+  broadcast({ type: 'state', state: state(), change: { output: id, on: out.on, ...(out.color ? { color: out.color } : {}), by, ...(req ? { req } : {}), ...(rule ? { rule } : {}) } });
   return { ok: true, output: outputJson(out) };
 }
 
@@ -302,7 +309,7 @@ const FIXTURE_TYPES = ['pendant', 'lamp', 'strip', 'fan', 'socket'];
 // assumed set beside the mic, relay, LED and BOOT pins (check the PCB before wiring)
 const OUTPUT_PINS = VOICE ? [4, 5, 6, 7, 15, 16, 17, 18] : [2, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33];
 const MAX_ADDED = 12;
-const freePins = () => OUTPUT_PINS.filter((p) => !outputs.some((o) => o.pin === p));
+const freePins = () => OUTPUT_PINS.filter((p) => !outputs.some((o) => o.pin === p || o.pins?.includes(p)));
 let applianceSeq = 0;
 function checkAppliance(a) {
   const room = String(a?.room ?? '');
@@ -497,7 +504,7 @@ function onMessage(socket, text) {
     const { output, req: rq, type, ...body } = msg;
     const r = applyCommand(output, body, 'app', rq);
     send(socket, { type: 'ack', req: rq, ...r });
-    if (r.ok) record(socket, { kind: 'output', output, on: r.output.on, ...(r.output.kind === 'dimmer' && body.level !== undefined ? { level: r.output.level } : {}) });
+    if (r.ok) record(socket, { kind: 'output', output, on: r.output.on, ...(r.output.kind !== 'switch' && body.level !== undefined ? { level: r.output.level } : {}) });
     return;
   }
   if (msg.type === 'identify') return identify(socket, msg);

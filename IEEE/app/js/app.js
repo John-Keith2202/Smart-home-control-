@@ -14,7 +14,8 @@
 //      ("people") and keeps the automations, which run on the node and remember who added them ("automations").
 //
 // The screen adapts to what the node has: a sensor (temperature tiles, chart), voice (voice tiles and panel),
-// and any number of outputs (one control row each).
+// and any number of outputs (one control row each). An RGB LED (an output of kind "rgb") gets a colour picker,
+// and while it's on, the app's background takes the colour the board shows, on every phone at once.
 (() => {
   'use strict';
 
@@ -275,7 +276,7 @@
   function logChange(ch) {
     if (ch.req && app.ownReqs.has(ch.req)) return;          // our own command: its ack logs it, with the round trip
     const out = S()?.outputs.find((o) => o.id === ch.output);
-    const what = `${out?.name || ch.output} switched ${ch.on ? 'on' : 'off'}`;
+    const what = ch.color && ch.on ? `${out?.name || ch.output} is ${ch.color.toUpperCase()}` : `${out?.name || ch.output} switched ${ch.on ? 'on' : 'off'}`;
     const v = voiceOf();
     const how = ch.by === 'voice' && v?.last ? `By voice: ${quote(v.last.phrase)}`
       : ch.by === 'button' ? 'With the BOOT button on the board'
@@ -298,9 +299,10 @@
   function setOutput(id, patch) {
     const out = S()?.outputs.find((o) => o.id === id);
     if (!out) return;
-    const prev = { on: out.on, level: out.level, by: out.by, changedAt: out.changedAt };
+    const prev = { on: out.on, level: out.level, color: out.color, by: out.by, changedAt: out.changedAt };
     Object.assign(out, patch, { by: 'app', changedAt: new Date() });   // show it at once
     if (patch.level !== undefined && patch.on === undefined) out.on = patch.level > 0;
+    if (patch.color !== undefined && patch.on === undefined && patch.level === undefined) out.on = true;   // picking a colour lights it
     app.rowError.delete(id);
     const req = nextReq();
     app.ownReqs.add(req);
@@ -338,6 +340,7 @@
 
   function describe(out, patch) {
     if (!out) return 'Output changed';
+    if (patch.color !== undefined) return `${out.name} set to ${patch.color.toUpperCase()}`;
     if (patch.level !== undefined) return `${out.name} set to ${patch.level} %`;
     return `${out.name} switched ${out.on ? 'on' : 'off'}`;
   }
@@ -427,7 +430,7 @@
     renderUsers();
     renderHow();
   }
-  function renderOutputs() { renderControls(); renderScene(); renderReadout(); }   // renderControls also does the room view's list
+  function renderOutputs() { renderControls(); renderScene(); renderReadout(); renderLed(); }   // renderControls also does the room view's list
 
   // how an output got to where it is: "On by voice, 18:52"
   function provenance(o) {
@@ -553,13 +556,34 @@
     const info = Daylight.at(Daylight.now());
     Scene.setDaylight(info);
     House.setDaylight(info);
-    const frame = document.querySelector('.panel-frame');
     const warm = info.golden * info.day;
-    frame.style.setProperty('--glow-a', mixHex(mixHex('#5a2c17', '#6d4428', info.day), '#86401b', warm));
-    frame.style.setProperty('--glow-b', mixHex(mixHex('#2f1a12', '#3a2619', info.day), '#40210f', warm));
+    skyGlow = [mixHex(mixHex('#5a2c17', '#6d4428', info.day), '#86401b', warm), mixHex(mixHex('#2f1a12', '#3a2619', info.day), '#40210f', warm)];
+    renderLed();
     // the glass tiles get smokier as the room behind them brightens, so their text keeps its contrast
     document.documentElement.style.setProperty('--day', info.day.toFixed(3));
     PanelSky.set(info);
+  }
+
+  // ---- the RGB LED on the board: while it's on, the background takes its colour (and its brightness).
+  // It follows the node's state, so every phone changes together, whoever (or whatever) set the colour.
+  // The glow is held dark enough that white text on it keeps at least 4.5:1.
+  let skyGlow = ['#5a2c17', '#2f1a12'];   // the time of day's glow, shown while the LED is off
+  const lumaOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).reduce((y, v, k) => y + v * [0.2126, 0.7152, 0.0722][k], 0);
+  const capLuma = (hex, max) => { const y = lumaOf(hex); return y <= max ? hex : mixHex('#000000', hex, max / y); };
+  const ledColour = () => {
+    const o = S()?.outputs?.find((x) => x.kind === 'rgb' && x.on && /^#[0-9a-f]{6}$/i.test(x.color || ''));
+    return o ? mixHex('#000000', o.color.toLowerCase(), Math.max(0.15, (o.level ?? 100) / 100)) : null;
+  };
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  function renderLed() {
+    const frame = document.querySelector('.panel-frame'), root = document.documentElement, led = ledColour();
+    frame.style.setProperty('--glow-a', led ? capLuma(mixHex('#171210', led, 0.7), 100) : skyGlow[0]);
+    frame.style.setProperty('--glow-b', led ? capLuma(mixHex('#171210', led, 0.38), 50) : skyGlow[1]);
+    frame.style.setProperty('--glow-c', led ? capLuma(mixHex('#171210', led, 0.16), 26) : '#171210');
+    const bg = led ? capLuma(mixHex('#0c0908', led, 0.12), 20) : '#0c0908';
+    root.style.setProperty('--bg', bg);
+    root.dataset.led = led ? 'on' : 'off';
+    themeMeta?.setAttribute('content', led ? bg : '#120e0c');
   }
 
   function renderRoom() {
@@ -755,11 +779,12 @@
             ${room && o.added ? '<button class="a-remove" type="button" data-remove>Remove</button>' : ''}
           </div>
           <input class="switch" type="checkbox" role="switch" aria-label="${esc(o.name)}${roomOf(o) !== 'living' ? `, ${esc(ROOMS[roomOf(o)].name)}` : ''}">
-          ${o.kind === 'dimmer' ? `
+          ${o.kind === 'dimmer' || o.kind === 'rgb' ? `
           <div class="level">
+            ${o.kind === 'rgb' ? `<label class="swatch" title="Colour"><input type="color" aria-label="${esc(o.name)} colour"></label>` : ''}
             <div class="level-track">
               <input type="range" min="0" max="100" step="5" aria-label="${esc(o.name)} brightness">
-              ${dots(24, 0, 'warm')}
+              ${o.kind === 'rgb' ? dots(16, 0, 'led') : dots(24, 0, 'warm')}
             </div>
             <output class="num"></output>
           </div>` : ''}
@@ -767,7 +792,7 @@
       list.querySelectorAll('.device').forEach((row) => {
         const id = row.dataset.id;
         row.querySelector('.switch').addEventListener('change', (e) => setOutput(id, { on: e.target.checked }));
-        const r = row.querySelector('.level input');
+        const r = row.querySelector('.level-track input');
         if (r) {
           let last = 0;
           r.addEventListener('input', () => {
@@ -776,6 +801,16 @@
             if (now - last > 150) { last = now; setOutput(id, { level: Number(r.value) }); } // live while dragging, ~7 per second
           });
           r.addEventListener('change', () => setOutput(id, { level: Number(r.value) }));
+        }
+        const c = row.querySelector('.swatch input');
+        if (c) {
+          let last = 0;
+          c.addEventListener('input', () => {
+            row.style.setProperty('--led', c.value);
+            const now = performance.now();
+            if (now - last > 150) { last = now; setOutput(id, { color: c.value }); }   // live while picking
+          });
+          c.addEventListener('change', () => setOutput(id, { color: c.value }));
         }
       });
     }
@@ -786,18 +821,21 @@
       const sw = row.querySelector('.switch');
       sw.checked = !!o.on;
       sw.disabled = app.conn === 'unset';
-      const r = row.querySelector('.level input');
+      const r = row.querySelector('.level-track input');
       if (r && document.activeElement !== r) { r.value = o.level ?? 0; paintLevel(row, o.level ?? 0); }
+      const c = row.querySelector('.swatch input');
+      if (c && o.color && document.activeElement !== c) { c.value = o.color; row.style.setProperty('--led', o.color); }
       const sub = row.querySelector('.dev-sub');
       const err = app.rowError.get(o.id);
       sub.classList.toggle('err', !!err);
-      const hw = o.pin == null ? 'Not wired yet: switches in the app only' : `${o.kind === 'dimmer' ? 'Dimmer' : 'Relay'}, GPIO ${o.pin}`;
+      const hw = o.pin == null ? 'Not wired yet: switches in the app only'
+        : o.kind === 'rgb' ? `RGB LED, GPIO ${(o.pins || [o.pin]).join(' / ')}` : `${o.kind === 'dimmer' ? 'Dimmer' : 'Relay'}, GPIO ${o.pin}`;
       sub.textContent = err || (isPending(o.id) ? 'Sending…' : o.added && o.by === 'app' && !o.on && Date.now() - (o.changedAt || 0) < 60000 ? `Added by ${o.added_by || 'someone'} · ${hw}` : o.by && o.by !== 'boot' ? `${provenance(o)}` : hw);
     }
   }
   function paintLevel(row, level) {
-    const lit = Math.round((level / 100) * 24);
-    row.querySelectorAll('.level .dots i').forEach((d, i) => d.classList.toggle('on', i < lit));
+    const all = row.querySelectorAll('.level .dots i'), lit = Math.round((level / 100) * all.length);
+    all.forEach((d, i) => d.classList.toggle('on', i < lit));
     row.querySelector('.level output').textContent = `${level} %`;
   }
 
