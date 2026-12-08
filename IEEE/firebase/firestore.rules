@@ -1,0 +1,18 @@
+rules_version = '2';
+
+// ES-Wagen Homes: each person reads and writes only their own profile, users/{uid}.
+// Nothing else in the database is reachable from the app. Paste this into
+// Firebase console → Firestore Database → Rules, then Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'email', 'photoURL', 'provider', 'avatar', 'createdAt', 'lastLoginAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60
+        && (!('avatar' in request.resource.data) || (request.resource.data.avatar is string && request.resource.data.avatar.size() <= 20))
+        && request.resource.data.email == request.auth.token.email;
+      allow delete: if false;
+    }
+  }
+}

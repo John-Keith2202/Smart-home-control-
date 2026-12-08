@@ -6,7 +6,8 @@
 //   GET  /api/state           full state (node, sensors, outputs, comfort band)
 //   GET  /api/history         the last hour of samples, oldest first
 //   POST /api/outputs/<id>    {"on":true} | {"level":40} | both
-//   WS   /ws                  pushes hello/state/telemetry/sample; accepts set/ping/get
+//   WS   /ws                  pushes hello/state/telemetry/sample/people/automations;
+//                             accepts set/ping/get/identify/automation (people_automations.h)
 //   /                         the app, from LittleFS (upload the data/ folder)
 //
 // Libraries (Arduino Library Manager):
@@ -35,6 +36,8 @@ static const int PROTO = 1;
 
 AsyncWebServer server(80);
 AsyncWebSocket ws("/ws");
+
+#include "people_automations.h"   // who's here, automations, the clock (same file as the voice-light sketch)
 
 String nodeId;
 bool apMode = false;
@@ -75,7 +78,8 @@ Output* findOutput(const char* id) {
   return nullptr;
 }
 
-// Same rules as the mock: level 0–100, dimmers only; a level without "on" switches on when > 0.
+// Same rules as the mock: level 0–100, dimmers only; a level without "on" switches on when > 0;
+// "on" keeps the last level, or 100 if that was 0.
 // Returns nullptr on success, or an error message.
 const char* applyCommand(Output& o, JsonVariantConst cmd) {
   bool hasOn = cmd["on"].is<bool>();
@@ -89,6 +93,9 @@ const char* applyCommand(Output& o, JsonVariantConst cmd) {
     if (!hasOn) o.on = lv > 0;
   }
   if (hasOn) o.on = cmd["on"].as<bool>();
+  if (o.kind == KIND_DIMMER && o.on && o.level == 0) o.level = 100;   // "on" after being slid to 0: light up
+  o.by = "app";
+  o.changedAt = millis();
   applyOutput(o);
   Serial.printf("set %s on=%d level=%d\n", o.id, o.on, o.level);
   return nullptr;
@@ -102,6 +109,9 @@ void writeOutput(JsonObject j, const Output& o) {
   j["pin"] = o.pin;
   j["on"] = o.on;
   if (o.kind == KIND_DIMMER) j["level"] = o.level;
+  j["room"] = o.room ? o.room : "living";
+  j["by"] = o.by;
+  j["changed_ago_s"] = (millis() - o.changedAt) / 1000;
 }
 
 void writeSensors(JsonObject s) {
@@ -127,6 +137,7 @@ void writeState(JsonObject st) {
   JsonObject c = st["comfort"].to<JsonObject>();
   c["min_c"] = COMFORT_MIN_C;
   c["max_c"] = COMFORT_MAX_C;
+  pa::writeState(st);
 }
 
 String stateJson() {
@@ -135,15 +146,46 @@ String stateJson() {
   String s; serializeJson(doc, s); return s;
 }
 
-// {"type":"hello"|"state","state":{…}}
-String stateMessage(const char* type) {
+// {"type":"hello"|"state","state":{…}}; hello also says which entry in "people" is the receiver
+String stateMessage(const char* type, uint32_t you) {   // you: 0 for none
   JsonDocument doc;
   doc["type"] = type;
+  if (you) { char id[12]; snprintf(id, sizeof id, "c%lu", (unsigned long)you); doc["you"] = id; }
   writeState(doc["state"].to<JsonObject>());
   String s; serializeJson(doc, s); return s;
 }
 
-void broadcastState() { if (ws.count()) ws.textAll(stateMessage("state")); }
+// {"type":"state","state":{…},"change":{"output":…,"on":…,"by":"app","req":…,"rule":…}}
+void broadcastChange(const Output& o, const char* req, const char* rule) {
+  if (!ws.count()) return;
+  JsonDocument doc;
+  doc["type"] = "state";
+  writeState(doc["state"].to<JsonObject>());
+  JsonObject c = doc["change"].to<JsonObject>();
+  c["output"] = o.id;
+  c["on"] = o.on;
+  c["by"] = o.by;
+  if (req && *req) c["req"] = req;
+  if (rule && *rule) c["rule"] = rule;
+  String s; serializeJson(doc, s);
+  ws.textAll(s);
+}
+
+// ----------------------------------------------------------------- automations: what this board offers them
+static bool autoHasTemperature() { return true; }   // a DHT22, or the simulated sensor
+static float autoTemperature() { return sensorOk ? temperatureC : NAN; }
+static const char* autoOutputName(const char* id) { Output* o = findOutput(id); return o ? o->name : nullptr; }
+static void autoSwitch(const char* output, bool on, uint16_t rule) {
+  Output* o = findOutput(output);
+  if (!o) return;
+  o->on = on;
+  if (o->kind == KIND_DIMMER && on && o->level == 0) o->level = 100;
+  o->by = "automation";
+  o->changedAt = millis();
+  applyOutput(*o);
+  char r[8]; snprintf(r, sizeof r, "a%u", rule);
+  broadcastChange(*o, nullptr, r);
+}
 
 // ----------------------------------------------------------------- WebSocket
 void handleWsMessage(AsyncWebSocketClient* client, uint8_t* data, size_t len) {
@@ -153,10 +195,12 @@ void handleWsMessage(AsyncWebSocketClient* client, uint8_t* data, size_t len) {
     out["type"] = "error"; out["error"] = "message is not JSON";
   } else {
     const char* type = in["type"] | "";
-    if (!strcmp(type, "ping")) {
+    if (pa::handle(client, type, in.as<JsonVariantConst>(), out)) {
+      if (out.isNull()) return;          // "identify" has no reply
+    } else if (!strcmp(type, "ping")) {
       out["type"] = "pong"; out["req"] = in["req"]; out["t"] = in["t"];
     } else if (!strcmp(type, "get")) {
-      client->text(stateMessage("state"));
+      client->text(stateMessage("state", 0));
       return;
     } else if (!strcmp(type, "set")) {
       out["type"] = "ack"; out["req"] = in["req"];
@@ -164,7 +208,11 @@ void handleWsMessage(AsyncWebSocketClient* client, uint8_t* data, size_t len) {
       const char* err = o ? applyCommand(*o, in.as<JsonVariantConst>()) : "no such output";
       out["ok"] = err == nullptr;
       if (err) out["error"] = err;
-      else { writeOutput(out["output"].to<JsonObject>(), *o); broadcastState(); }
+      else {
+        writeOutput(out["output"].to<JsonObject>(), *o);
+        broadcastChange(*o, in["req"] | "", nullptr);
+        pa::recordOutput(client->id(), o->id, o->on, (o->kind == KIND_DIMMER && !in["level"].isNull()) ? o->level : -1);
+      }
     } else {
       out["type"] = "error"; out["req"] = in["req"]; out["error"] = "unknown type";
     }
@@ -176,10 +224,12 @@ void handleWsMessage(AsyncWebSocketClient* client, uint8_t* data, size_t len) {
 void onWsEvent(AsyncWebSocket*, AsyncWebSocketClient* client, AwsEventType type, void* arg, uint8_t* data, size_t len) {
   if (type == WS_EVT_CONNECT) {
     Serial.printf("ws #%u connected from %s\n", client->id(), client->remoteIP().toString().c_str());
-    client->text(stateMessage("hello"));
+    client->text(stateMessage("hello", client->id()));
   } else if (type == WS_EVT_DISCONNECT) {
     Serial.printf("ws #%u gone\n", client->id());
+    pa::leave(client->id());
   } else if (type == WS_EVT_DATA) {
+    pa::heard(client->id());
     AwsFrameInfo* info = (AwsFrameInfo*)arg;
     // our messages are small: handle only whole, single-frame text messages
     if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT) handleWsMessage(client, data, len);
@@ -230,7 +280,7 @@ void setupHttp() {
         if (err) out["error"] = err; else writeOutput(out["output"].to<JsonObject>(), OUTPUTS[i]);
         String s; serializeJson(out, s);
         sendJson(req, err ? 400 : 200, s);
-        if (!err) broadcastState();
+        if (!err) broadcastChange(OUTPUTS[i], nullptr, nullptr);
       },
       nullptr,
       [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
@@ -318,6 +368,7 @@ void setup() {
 #endif
 
   if (!LittleFS.begin(true)) Serial.println("LittleFS failed to mount; the API still works, the app page won't.");
+  pa::begin();
   setupWifi();
   setupHttp();
   readSensor();
@@ -358,4 +409,5 @@ void loop() {
   }
 
   if (now - lastClean >= 1000) { lastClean = now; ws.cleanupClients(); }
+  pa::loop();
 }

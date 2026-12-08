@@ -1,27 +1,156 @@
-# HomeNode: control your home from an ESP32
+# ES-Wagen Homes: control your home from an ESP32
 
-A baseline for a home-environment controller: an ESP32 per room reads temperature and humidity and
-switches lights, a fan and a dimmable lamp; a web app on your phone shows the room and controls it
-live over Wi-Fi.
+(The project started as HomeNode: the boards still answer at `homenode.local`, and the firmware keeps that name inside.)
+
+A home controller: an ESP32 reads temperature and humidity and switches the appliances around the
+house; a web app on your phone shows the whole two-storey house, and flies into a room when you want to
+control something in it, all live over Wi-Fi. You sign in with an account (email or Google, through
+Firebase). Glass tiles morph out of the right edge with the temperature, who has the app open, and the
+automations the node runs on its own (and who added each one).
 
 ```
 app/            the web app (plain HTML/CSS/JS, installable as a PWA; no build step)
 firmware/       ESP32 Arduino sketch: Wi-Fi, sensor, relays, PWM, HTTP + WebSocket API
 mock-esp/       a fake ESP32 in Node.js, so the app can be developed without hardware
 docs/API.md     the protocol between app and node
+docs/FIREBASE.md       setting up sign-in (Firebase project, Google sign-in, Firestore rules)
+docs/ROADMAP.md        the phases of the whole-house + accounts work, each with its checks
+firebase/       Firestore security rules and an example app/firebase-config.json
 docs/ARCHITECTURE.md   how the connection works, the options, and what to decide next
-tools/sync-app.sh      copies app/ into the firmware's data/ folder for upload
+tools/sync-app.sh      copies app/ into the home-node firmware's data/ folder for upload
+tools/bundle-app.mjs   packs app/ into a C header for the voice-light firmware (run after app changes)
 ```
+
+The same app also runs on the **IEEE Group 1 voice-light PCB**: its firmware
+(`../IEEE Group 1/firmware/voice_light_app`) serves this app, so the 230 V lamp can be switched by
+voice ("Hi ESP" → "Turn on the light"), by its BOOT button or from the phone. The app works out what
+each board has and shows the right blocks: temperature and a chart for a room node, the voice panel for
+the voice light.
 
 ## Try it without hardware
 
 ```sh
-node mock-esp/server.mjs          # Node 18+, no npm install needed
+node mock-esp/server.mjs                          # a room node. Node 18+, no npm install needed
+PROFILE=voice-light node mock-esp/server.mjs      # the voice-light PCB
 # open http://localhost:8080
 ```
 
-The mock speaks exactly the same protocol as the firmware. `LATENCY_MS=120 node mock-esp/server.mjs`
-simulates a slower network; stop the mock while the app is open to see the offline and reconnect states.
+The mock speaks exactly the same protocol as the firmware. With `PROFILE=voice-light`, act out the
+board from the terminal: `w` = "Hi ESP", `1` = lights on, `0` = lights off, `t` = toggle, `b` = BOOT button.
+`LATENCY_MS=120` simulates a slower network; stop the mock while the app is open to see the offline
+and reconnect states.
+
+### Signing in
+
+The app opens on the ES-Wagen sign-in page: log in or sign up with email and password, or with Google.
+It needs `app/firebase-config.json` from your Firebase project; **docs/FIREBASE.md** walks through it.
+Without that file the page says sign-in isn't set up and offers **Continue without an account**, so the
+app can be developed without a project. Signing in needs the internet (Firebase comes from Google);
+once signed in, the house is controlled over the home Wi-Fi only. Your name on the user cards is your
+account's name. Sign out from the account button at the top right.
+
+### The house and its rooms
+
+You land on the whole house as one building, seen from the front lawn: a modern two-storey house (white
+roof slab, travertine, a carport with two cars, a charcoal frame with a wood soffit round the glass
+balcony, a wood front door, palms and stepping stones). The garage, living room and bedrooms 1 and 3 face
+the street, so their names sit on their part of the front; the kitchen, dining room, bedroom 2 and
+bathroom are at the back, so their names sit in a row above the roof (dashed). Each name says how many of
+the room's appliances are on. The sky and colours follow the time of day; at night a room's windows glow
+when its lights are on, and the garage door opens when the real one does. **Floor plans**, top right,
+shows both floors cut open instead (the choice is remembered). Choose a room (click, tap, or Tab + Enter on its tag) and the camera
+flies into it; the room's own drawing takes over, with its appliances under it, tabs to go from room
+to room, and **Whole house** to fly back out. Click an appliance in the drawing, or use its card, to
+switch it. Rooms have addresses: `#/room/kitchen`, `#/room/bed1` … With "reduce motion" on, there is no
+flight: the room just appears.
+
+Which room an appliance is in comes from the node (`room` on each output, see docs/API.md and
+`firmware/home-node/config.h`). The mock has a whole house of them; a real board shows its outputs in
+the rooms you give them, and the living room for any without one.
+
+### The cars and the garage
+
+The cars in the carport (a red BMW M4 and a black Toyota Fortuner), the Batmobile in the garage and the
+armoury on the garage wall are pictures of real 3D models, rendered in Blender from the drawings' own
+cameras, so they line up with the house and the room, shadows included. Outside, the night picture is the
+day one in the drawing's night colours; in the garage the room's own night dimming applies. If a picture is
+missing, simple drawn stand-ins show instead.
+
+1. Download the models from Sketchfab (free account) as **glTF** into `~/Downloads/cars/` (the cars) and
+   `~/Downloads/Inventory/` (the wall kit). The file names the scripts look for are in
+   `tools/render-cars.sh` and `tools/cars/garage.py` (KIT, CAR).
+2. `tools/render-cars.sh` (the carport, ~3 min) and `tools/render-garage.sh` (the garage, ~7 min). They write
+   `app/img/cars-*.webp` and `app/img/garage-*.webp`; the garage script also writes where its pictures go
+   into `app/js/rooms.js` (`GARAGE_ART`). A car the wrong way round: `FLIP_LEFT=1` / `FLIP_RIGHT=1`.
+3. Rebuild the bundles (`node tools/bundle-app.mjs`, `./tools/sync-app.sh`).
+
+Credits, all CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), from sketchfab.com, rendered (and
+for the wall kit, arranged) for this app:
+- "BMW M4 Red Eyes" by VTDAT23; "Toyota Fortuner Gen 3 OffRoad MOD @knitro_builds" by knitro_builds;
+  "Bat_Mobile" by ivinjob.
+- "GM6 Lynx" by Mortavex; "Zaku Rocket Launch Rigged" by SomeGuyUsingBlender; "Rocket Launcher" by
+  Ivan008; "AKMN" by suspensy; "Gun" by Dries Deryckere; "Modern Tactical Vest / Plate Carrier" by
+  Exactly; "Quad Rocket Launcher (XM222)" by Vaportrash.
+- Sky lighting: "Kloofendal 48d Partly Cloudy (Pure Sky)" from Poly Haven (CC0).
+
+Car makes, badges and the Batmobile are their owners' trademarks; fine for a private demo, not for selling.
+
+### The header
+
+Frosted tiles in the look of the reference the team picked: the clock and date with the weather outside, the
+living room's temperature on a dial (teal inside your comfort band, amber above, blue below), and how much
+daylight there is outside on an arc.
+
+- **Weather:** tap the weather tile and type your city once. The phone asks [Open-Meteo](https://open-meteo.com)
+  (free, no key, no account): only the city name, then its coordinates, leave the phone; no GPS. It refreshes
+  every 15 minutes; the last answer is kept, so on the node's Wi-Fi (no internet) it shows that, with its time.
+  Weather data by Open-Meteo.com (CC BY 4.0).
+- **Daylight:** measured sunlight from the weather when it's fresh (`shortwave_radiation`, 950 W/m² = 100 %);
+  otherwise the sun's height from the clock, dimmed by the cloud cover. With `?time=` or `?cycle=` it follows
+  the preview time.
+
+### Time of day
+
+The room follows the phone's clock: night, sunrise, daylight with sun through the window, golden hour,
+sunset. Sunrise and sunset default to 06:30 and 18:30 (`app/js/daylight.js`). Add to the address:
+
+| | |
+| --- | --- |
+| `?cycle=60` | play a whole day in 60 seconds, from 05:00 (good for a demo) |
+| `?time=17:45` | hold the room at that time |
+| `?sunrise=06:40&sunset=18:50` | your own sunrise and sunset |
+
+### Who's logged in
+
+Along the bottom of the Room page is one glass card for each person who has the app open: their name,
+their device, when they logged in, and the things they switched from their app (the last three, and how
+many in all). A card appears when someone opens the app and goes when they leave. The node keeps this,
+so a phone that connects later sees everyone's activations too. Changes made by voice, the button or an
+automation aren't anyone's, so they aren't on a card. To reconnect, press "Live" in the pill at the top.
+
+### The room panel
+
+Bring the pointer towards the right edge of the screen: a drop of glass swells out of the edge at the
+pointer's height, and when the pointer touches the edge it bursts into separate glass tiles. They melt
+back into the edge when the pointer leaves; the pin keeps them open. While they're out, the room moves
+aside to make space (below 1600 px wide the reading card steps out too, since the Temperature tile shows
+the same numbers; on tablets and phones the tiles float over a dimmed room instead).
+Behind the tiles is a window onto the sky that follows the time of day (`app/js/backdrop.js`): a galaxy
+with twinkling stars at night, trees with swaying leaves and sunlight by day, tree silhouettes against the
+first stars at dusk, and a warm glow at golden hour. Try `?cycle=60` to watch it change. On a phone, tap the small drop at the
+right edge or swipe in from it. With a keyboard, Tab to "Open room panel".
+**Customise** (the sliders icon) picks which blocks it shows and in which order; that is kept on each phone.
+
+- **Temperature**: the reading, humidity and the last hour (room nodes; the voice light has no sensor).
+- **Who's here**: everyone with the app open, and who left recently. You type your name once per phone.
+  It is a name tag, not a login: there is no password, so anyone on your Wi-Fi can type any name.
+- **Automations**: "every day at 18:30, surround lighting on", or "when it's above 27 °C, fan on". They
+  are stored and run on the node, so they work with every phone off, and each says who added it.
+  The node needs the time for time rules: it gets it from the internet, or from the first phone that connects.
+- **Devices**, **Voice** (voice light only) and **Node** (hidden at first).
+
+To try it with two people, open the app in two browsers (or on your phone and your laptop) and give each
+a different name.
 
 ## Put it on an ESP32
 
@@ -44,13 +173,19 @@ simulates a slower network; stop the mock while the app is open to see the offli
 | DHT22 data | 4 | 10 kΩ pull-up to 3.3 V if your module has none |
 | Relay: ceiling light | 26 | active-low by default (`RELAY_ACTIVE_LOW`) |
 | Relay: fan | 27 | |
-| Desk lamp (PWM) | 25 | through a MOSFET or LED driver, never straight from the pin |
+| Surround lighting, 12 V LED strip (PWM) | 25 | through a logic-level MOSFET, never straight from the pin |
 
 Mains wiring through relays is dangerous: use proper relay modules and enclosures, and test with
 low-voltage loads (LEDs, a 12 V fan) first.
 
 ## Status
 
-- App and mock: working and tested together (controls, live readings, history chart, reconnects).
-- Firmware: written against the same protocol but **not yet compiled or run on a board**. Expect to
-  fix small things the first time it's flashed.
+- App and mock: working and tested together (sign-in page, the house and every room, controls, live
+  readings, history chart, reconnects).
+- Sign-in: done and tested against a stand-in for Firebase. With the real project it waits on
+  **Authentication → Get started** in the Firebase console (see docs/FIREBASE.md).
+- The node doesn't check accounts yet: the sign-in gates the app, but anyone on your Wi-Fi can still
+  reach the node's API directly (docs/ROADMAP.md, phase 7).
+- Firmware (both boards): written against the same protocol but **not yet compiled for the ESP32 or run on a
+  board**. Expect to fix small things the first time it's flashed. The part shared by both,
+  `people_automations.h`, has been compiled and exercised on a PC against stand-ins for the ESP32 libraries.

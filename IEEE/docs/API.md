@@ -1,44 +1,106 @@
-# HomeNode API — protocol v1
+# HomeNode API: protocol v1
 
-The contract between the app and a node. The firmware (`firmware/home-node`) and the mock
-(`mock-esp/server.mjs`) both implement exactly this; if you change one, change the other and this file.
+The contract between the app and a node. Three things implement it and must stay in step with this file:
 
-Everything is JSON. Temperatures are °C, humidity is %, levels are 0–100, times are seconds unless named `_ms`.
+| Implementation | Board |
+| --- | --- |
+| `firmware/home-node` | a room node: DHT22, ceiling light, desk-lamp dimmer, fan |
+| `../IEEE Group 1/firmware/voice_light_app` | the IEEE Group 1 PCB: one 230 V lamp, BOOT button, on-chip voice |
+| `mock-esp/server.mjs` | both, without hardware (`PROFILE=home` or `PROFILE=voice-light`) |
+
+Everything is JSON. Temperatures are °C, humidity is %, levels are 0–100, durations are seconds.
+A node has no clock, so times are given as "seconds ago" (`_ago_s`) and the app turns them into clock times.
 
 ## The state object
+
+The app decides what to show from what is present: `sensors` gets temperature tiles and a chart,
+`voice` gets the voice tiles and panel, and every entry in `outputs` gets a control.
+A node that lets people add appliances from the app also sends `"features": ["appliances"]` and
+`"free_pins": [5, 18, …]`, the output pins nothing uses yet (see `appliance` below).
 
 ```json
 {
   "proto": 1,
   "node": {
-    "id": "homenode-3c71bf", "name": "Living room", "fw": "0.1.0",
+    "id": "homenode-3c71bf", "name": "Living room", "fw": "0.1.0", "board": "IEEE Group 1 PCB",
     "ip": "192.168.1.42", "rssi": -58, "uptime_s": 5234, "heap_free": 201344,
     "sensor": "dht22"
   },
   "sensors": { "ok": true, "temperature_c": 24.6, "humidity_pct": 58.2 },
+  "comfort": { "min_c": 20, "max_c": 26 },
   "outputs": [
-    { "id": "light", "name": "Ceiling light", "kind": "switch", "pin": 26, "on": true },
-    { "id": "lamp",  "name": "Desk lamp",     "kind": "dimmer", "pin": 25, "on": true, "level": 60 },
-    { "id": "fan",   "name": "Fan",           "kind": "switch", "pin": 27, "on": false }
+    { "id": "light", "name": "Ceiling light", "kind": "switch", "pin": 26, "room": "living", "on": true,
+      "by": "app", "changed_ago_s": 40 },
+    { "id": "lamp",  "name": "Surround lighting", "kind": "dimmer", "pin": 25, "room": "living", "on": true, "level": 60,
+      "by": "boot", "changed_ago_s": 5234 }
   ],
-  "comfort": { "min_c": 20, "max_c": 26 }
+  "voice": {
+    "ready": true, "wake_word": "Hi ESP", "listening": false, "heard": 3,
+    "last": { "phrase": "Turn on the light", "ago_s": 12 },
+    "phrases": [ { "phrase": "Turn on the light", "does": "on" }, { "phrase": "Lights off", "does": "off" } ]
+  },
+  "people": [
+    { "id": "c7", "name": "Alex", "device": "Android phone", "online": true, "since_ago_s": 300,
+      "action_count": 2, "actions": [
+        { "kind": "output", "output": "lamp", "on": true, "level": 40, "ago_s": 30 },
+        { "kind": "automation", "op": "add", "name": "Evening lights", "ago_s": 200 } ] },
+    { "id": "c4", "name": "Sam", "device": "iPhone", "online": false, "since_ago_s": 4200, "seen_ago_s": 1800,
+      "action_count": 0, "actions": [] }
+  ],
+  "automations": [
+    { "id": "a1", "name": "Evening lights", "when": { "at": "18:30" }, "then": { "output": "lamp", "on": true },
+      "enabled": true, "by": "Sam", "created_ago_s": 86400, "last_run_ago_s": 3600 },
+    { "id": "a2", "name": "Cool it down", "when": { "above_c": 27 }, "then": { "output": "fan", "on": true },
+      "enabled": false, "by": "Alex", "created_ago_s": 600 }
+  ],
+  "clock": { "synced": true }
 }
 ```
 
-- `rssi` is `null` when the node runs its own access point.
+- `node.board` is optional, for nodes on a known board.
+- `node.rssi` is `null` when the node runs its own access point.
+- `node.sensor` is `"dht22"`, `"simulated"` or `"none"`. With `"none"` there is no `sensors` or `comfort` key.
 - `sensors.ok` is `false` when the sensor stopped answering; the last good reading is kept.
-- The app builds its controls from `outputs`, so adding an output in `config.h` needs no app change.
+- `outputs[].room` is the room of the house the output is in: `living`, `dining`, `kitchen`, `garage`
+  (ground floor), `hall` (the stairs), `bed1`, `bed2`, `bed3`, `bath` (first floor). It's set in the node's config.h; an
+  output without one, or with a room the app doesn't know, is shown in the living room. The app's house
+  view groups the outputs by room, and some ids get their own drawing in their room: `light`, `lamp`,
+  `fan` (living), `dining_light`, `kitchen_light`, `hood`, `kettle`, `garage_door` (on = open),
+  `garage_light`, `stair_lights`, `nook_light` (hall), `bed1_light`, `bed1_ac`, `bed2_light`, `bed2_lamp`, `bed3_light`, `bed3_ac`,
+  `bath_light`. Any other output still gets a control in its room.
+  The temperature sensor is in the living room.
+- `outputs[].by` says who changed the output last: `boot`, `app`, `voice`, `button`, `automation` or
+  `restored` (put back after a power cut). `changed_ago_s` says when.
+- `voice` is only present on nodes with voice control. `ready` is `false` when the speech engine did not
+  start (usually: the speech model was not flashed). `heard` counts commands since start-up; `last` is
+  `null` until the first one. `phrases[].does` is `on`, `off` or `toggle`.
+- `people`: who has the app open, or had it open since the node started (the last 8). A name is what the
+  person typed on that phone, not a login: there is no password. `id` is the node's id for that
+  connection; `seen_ago_s` is only there for people who have left. Not kept across a restart.
+  `actions` are that person's last 6 activations from their app, newest first: an output they switched
+  (`kind: "output"`, `output`, `on`, and `level` when they set a dimmer's level) or an automation they
+  added, removed, paused or resumed (`kind: "automation"`, `op`, `name`, and `enabled` for `enable`).
+  `action_count` counts all of them since the node started. Changes by voice, the button, an automation,
+  or over HTTP aren't anyone's, so they aren't here. The app shows one card per person online.
+- `automations`: rules the node keeps (in flash, so they survive a restart) and runs itself, so they
+  work with every phone off. At most 8. `when` is one of `{"at":"HH:MM"}` (every day, node's local time),
+  `{"above_c":N}` or `{"below_c":N}` (nodes with a sensor only; fires when the reading crosses N, and
+  again only after it has been 0.5 °C back on the other side). `then` is `{output, on}`. `by` is the
+  name of whoever added it. `last_run_ago_s` is missing until it has run.
+- `clock.synced` is `false` until the node knows the time (from the internet, or from the first app that
+  connects). Time rules don't run before that.
 
 ## HTTP
 
 | Method | Path | Body | Reply |
 | --- | --- | --- | --- |
 | GET | `/api/state` | | the state object |
-| GET | `/api/history` | | `{"interval_s":30,"samples":[[24.1,57.9], …]}` oldest first, up to 120 (one hour) |
+| GET | `/api/history` | | `{"interval_s":30,"samples":[[24.1,57.9], …]}` oldest first, up to 120 (one hour); empty without a sensor |
 | POST | `/api/outputs/<id>` | `{"on":true}`, `{"level":40}` or both | `{"ok":true,"output":{…}}`, or `400 {"ok":false,"error":"…"}` |
 
 Rules for a command: `level` is only for dimmers and must be 0–100; a `level` without `on` switches the
-dimmer on when it is above 0 and off at 0; `on` on a dimmer keeps its last level.
+dimmer on when it is above 0 and off at 0; `on` on a dimmer keeps its last level, or goes to 100 if
+that was 0 (so a dimmer slid to 0 and switched on lights up).
 
 CORS is open (`Access-Control-Allow-Origin: *`) so an app opened from another address can call the node.
 
@@ -48,24 +110,42 @@ CORS is open (`Access-Control-Allow-Origin: *`) so an app opened from another ad
 
 | `type` | When | Fields |
 | --- | --- | --- |
-| `hello` | right after connecting | `state` |
-| `state` | whenever any output changes (from any app or the API) | `state` |
-| `telemetry` | every 2 s | `sensors`, `node: { rssi, uptime_s }` |
-| `sample` | every 30 s, when a history sample is stored | `interval_s`, `sample: [temp, hum]` |
-| `ack` | reply to `set` | `req`, `ok`, `output` or `error` |
+| `hello` | right after connecting | `state`, `you` (this connection's id in `people`) |
+| `state` | whenever an output changes, whoever changed it | `state`, `change: { output, on, by, req?, rule? }` (`rule` is the automation's id when `by` is `automation`) |
+| `people` | someone connected, said their name, left, or switched something | `people` |
+| `automations` | an automation was added, removed, paused, resumed or ran | `automations`, `change: { op, id, by?, name?, enabled? }`; `op` is `add`, `remove`, `enable` or `ran` |
+| `telemetry` | every 2 s | `node: { rssi, uptime_s }`, and `sensors` on nodes with a sensor |
+| `sample` | every 30 s, on nodes with a sensor | `interval_s`, `sample: [temp, hum]` |
+| `voice` | the wake word was heard, a command was recognised, or listening timed out | `event: "wake" \| "command" \| "timeout"`; with `command` also `phrase` and `does` |
+| `ack` | reply to `set` or `automation` | `req`, `ok`, then `output` (set), `id` (automation add) or `error` |
 | `pong` | reply to `ping` | `req`, `t` (echoed) |
 | `error` | a message it couldn't understand | `error`, `req` if there was one |
+
+`change.req` is the request id of the `set` that caused the change, when it came over the WebSocket.
+The app that sent it has already logged the change from its `ack`, so it skips this one; every other
+app logs it as a change from another phone. A voice command arrives as a `voice` event followed by a
+`state` with `change.by = "voice"`.
 
 ### App → node
 
 | `type` | Fields | Answer |
 | --- | --- | --- |
-| `set` | `req`, `output`, and `on` and/or `level` | `ack` to the sender, `state` to everyone |
+| `set` | `req`, `output`, and `on` and/or `level` | `ack` to the sender, `state` with `change` to everyone |
 | `ping` | `req`, `t` (any number; the app sends `performance.now()`) | `pong` with the same `t` |
 | `get` | | `state` |
+| `identify` | `name` (may be empty, ≤ 24 characters), `device` (e.g. `"iPhone"`), `key` (a random id this browser keeps), `time` (ms since 1970), `tz_min` (minutes east of UTC) | `people` to everyone. The app sends it on every connect and when the name changes. A node without a clock sets it from `time` and `tz_min` |
+| `automation` | `req`, `op`: `add` with `automation: { name?, when, then }`; `remove` with `id`; `enable` with `id`, `enabled` | `ack` to the sender, `automations` with `change` to everyone. `by` is the sender's `identify` name, or `"Someone"` |
+| `appliance` | `req`, `op`: `add` with `appliance: { name, kind: "switch"\|"dimmer", pin: <one of free_pins> \| null, room, id? , fixture?: { type, x, y } }`; `remove` with `id` | `ack` to the sender, `state` with `change` to everyone. Only on a node whose state has `"appliances"` in `features`. `id` names one of the room's drawn fittings that has no output yet; without it the node makes `added<n>` and the app draws `fixture` (`pendant`, `lamp`, `strip`, `fan` or `socket`, at floor position `x`, `y` in the room's half-metre units). `pin: null` means not wired yet: it switches in the app only. Outputs added this way have `added: true` and `added_by`, and only they can be removed |
 
-`req` is any string the app chooses; the node echoes it so the app can match replies to requests.
+`req` is any string the app chooses (at most 15 characters on the voice-light board); the node echoes it.
+
+`key` lets a reload take over its old place in `people` instead of showing the same person twice; the
+node never sends it out. A connection that has sent nothing for 30 s (the app pings every 10 s) is
+dropped and its person shown as left.
 
 ## Versioning
 
-`proto` goes up when a change would break an older app. Adding a field is not a break.
+`proto` goes up when a change would break an older app. Adding a field is not a break. In v1 so far:
+`by`, `changed_ago_s`, `change`, `voice`, `node.board`, `sensor: "none"`, `people`, `automations`,
+`clock`, `hello.you` and the `identify` and `automation` messages were added after the first version;
+an app that ignores them still works, and a node that doesn't know them answers `error`.

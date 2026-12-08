@@ -2,3 +2,8 @@ firmware/home-node/secrets.h
 firmware/home-node/data/
 .taste-skill/
 node_modules/
+tools/cars/.cache/
+
+# built Android app files (rebuild with gradlew; see android/)
+*.apk
+*.aab

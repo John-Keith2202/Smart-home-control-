@@ -3,6 +3,10 @@
 ESP32-S3-WROOM-1-**N8R8** + INMP441 microphone + relay. Speech recognition runs **on the chip**
 (Espressif ESP-SR: wake word *"Hi ESP"* + English command recognition), no internet needed.
 
+> **New: control the lamp from a phone too.** [`voice_light_app/`](voice_light_app/README.md) is this
+> sketch plus Wi-Fi and the HomeNode app: voice, the BOOT button and the phone all switch the same lamp
+> and stay in sync. Not yet tested on a board; the sketch below is still the proven one.
+
 ## Using it
 1. Say **"Hi ESP"** – the blue STATUS LED turns on (listening).
 2. Say a command:

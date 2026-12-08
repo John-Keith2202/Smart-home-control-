@@ -37,6 +37,26 @@ Why this shape for a first version:
 
 The full message list is in [API.md](API.md).
 
+### The same app on the voice-light PCB
+
+The IEEE Group 1 board speaks this protocol too (`IEEE Group 1/firmware/voice_light_app`). Its lamp
+has three masters: voice (ESP-SR, on the chip), the BOOT button and the app. The rule that keeps them
+from fighting is the one above: **the board holds the truth and tells everyone.** Each change carries
+who made it (`by: voice | button | app`), so every open app shows "On by voice, 19:16" and logs it.
+Voice never depends on Wi-Fi: recognition and switching happen on the chip, and the app only hears
+about it afterwards.
+
+```
+  "Hi ESP, lights on" ──▶ ESP-SR task ─┐
+  BOOT button ─────────▶ loop()   ─────┼─▶ setLamp() ─▶ relay GPIO 8
+  phone (WebSocket set) ▶ AsyncTCP ────┘        │
+                                                └─▶ event queue ─▶ loop() ─▶ "state" + change.by ─▶ every open app
+```
+
+The app is compiled into the firmware (`app_bundle.h`, 85 KB packed) instead of a filesystem image,
+because this board's flash also holds the 3.9 MB speech model in a partition of the same type: one
+upload, nothing to overwrite by mistake.
+
 ## 2. Ways to connect, compared
 
 | Option | How it works | Good for | Costs |

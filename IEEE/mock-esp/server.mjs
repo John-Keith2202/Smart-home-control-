@@ -1,14 +1,25 @@
 #!/usr/bin/env node
-// HomeNode mock — pretends to be the ESP32 so the app can be built and tested without hardware.
-// It speaks exactly the same protocol as firmware/home-node (see docs/API.md):
+// HomeNode mock: pretends to be an ESP32 so the app can be built and tested without hardware.
+// It speaks the same protocol as the firmware (docs/API.md):
 //   GET  /api/state            full state
-//   GET  /api/history          the last hour of temperature/humidity samples
+//   GET  /api/history          the last hour of temperature/humidity samples (empty without a sensor)
 //   POST /api/outputs/:id      {"on":true} or {"level":40}
-//   WS   /ws                   live push + commands
-// and serves ../app as the web app, the way the ESP serves it from LittleFS.
+//   WS   /ws                   live push + commands, who is here ("identify"), automations ("automation")
+// and serves ../app as the web app, the way the ESP serves it.
 //
-// Zero dependencies (Node 18+). Run:   node mock-esp/server.mjs   then open http://localhost:8080
-// Options (env):  PORT=8080  LATENCY_MS=30 (extra delay on every reply)  NAME="Living room"
+// Two profiles:
+//   PROFILE=home         (default) firmware/home-node: DHT22, ceiling light, desk-lamp dimmer, fan
+//   PROFILE=voice-light  "IEEE Group 1" PCB, firmware voice_light_app: one 230 V lamp relay, the BOOT
+//                        button and on-chip voice commands ("Hi ESP", then "Turn on the light")
+//
+// Zero dependencies (Node 18+).   node mock-esp/server.mjs            → http://localhost:8080
+//                                 PROFILE=voice-light node mock-esp/server.mjs
+// Other options (env): PORT=8080  LATENCY_MS=30 (delay on every reply)  NAME="Living room"
+//
+// voice-light only, to act out what would happen at the board:
+//   in this terminal  w = "Hi ESP"   1 = "Turn on the light"   0 = "Turn off the light"
+//                     t = "Toggle the light"   b = press BOOT   q = quit
+//   or over HTTP      POST /mock/say {"phrase":"Lights on"}  (says "Hi ESP" first)   POST /mock/button
 
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -18,43 +29,73 @@ import { fileURLToPath } from 'node:url';
 
 const PORT = Number(process.env.PORT || 8080);
 const LATENCY_MS = Number(process.env.LATENCY_MS || 30);
+const PROFILE = process.env.PROFILE || 'home';
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../app');
 const PROTO = 1;
 const HISTORY_INTERVAL_S = 30;   // same as the firmware: one sample every 30 s
 const HISTORY_LEN = 120;         // 120 × 30 s = the last hour
-const TELEMETRY_MS = 2000;       // live sensor push
+const TELEMETRY_MS = 2000;       // live push
+const VOICE_TIMEOUT_MS = 6000;   // ESP-SR goes back to waiting for the wake word after ~6 s of silence
+
+if (!['home', 'voice-light'].includes(PROFILE)) { console.error(`Unknown PROFILE "${PROFILE}" (home | voice-light)`); process.exit(1); }
+const VOICE = PROFILE === 'voice-light';
 
 // ---------------------------------------------------------------- simulated node
 const bootedAt = Date.now();
-const node = {
-  id: 'homenode-3c71bf',
-  name: process.env.NAME || 'Living room',
-  fw: '0.1.0-mock',
-  ip: '127.0.0.1',
-  rssi: -58,
-  sensor: 'simulated',
-};
-const outputs = [
-  { id: 'light', name: 'Ceiling light', kind: 'switch', pin: 26, on: true },
-  { id: 'lamp', name: 'Desk lamp', kind: 'dimmer', pin: 25, on: true, level: 60 },
-  { id: 'fan', name: 'Fan', kind: 'switch', pin: 27, on: false },
-];
-const comfort = { min_c: 20, max_c: 26 };
-let temperature = 26.9, humidity = 61.4;
+const node = VOICE
+  ? { id: 'voicelight-9a41c2', name: process.env.NAME || 'Living room', fw: '0.2.0-mock', board: 'IEEE Group 1 PCB', ip: '127.0.0.1', rssi: -61, sensor: 'none' }
+  : { id: 'homenode-3c71bf', name: process.env.NAME || 'Living room', fw: '0.1.0-mock', ip: '127.0.0.1', rssi: -58, sensor: 'simulated' };
 
-// a slow warm afternoon: drifts up, the fan pulls it down, a little sensor noise
+// every output carries who changed it last ("boot" | "app" | "voice" | "button" | "restored") and when
+// The room node acts out a whole house: every output says which room it is in (docs/API.md, "room").
+// A real node drives what its config.h lists; this is the house the app is designed around.
+const outputs = (VOICE
+  ? [{ id: 'lamp', name: 'Surround lighting', kind: 'switch', pin: 8, room: 'living', on: false }]
+  : [
+      { id: 'light', name: 'Ceiling light', kind: 'switch', pin: 26, room: 'living', on: true },
+      { id: 'lamp', name: 'Surround lighting', kind: 'dimmer', pin: 25, room: 'living', on: true, level: 60 },
+      { id: 'fan', name: 'Fan', kind: 'switch', pin: 27, room: 'living', on: false },
+      { id: 'dining_light', name: 'Pendant', kind: 'dimmer', pin: 14, room: 'dining', on: false, level: 70 },
+      { id: 'kitchen_light', name: 'Island lights', kind: 'switch', pin: 12, room: 'kitchen', on: true },
+      { id: 'hood', name: 'Cooker hood', kind: 'switch', pin: 13, room: 'kitchen', on: false },
+      { id: 'kettle', name: 'Kettle', kind: 'switch', pin: 15, room: 'kitchen', on: false },
+      { id: 'garage_door', name: 'Garage door', kind: 'switch', pin: 16, room: 'garage', on: false },
+      { id: 'garage_light', name: 'Garage light', kind: 'switch', pin: 17, room: 'garage', on: false },
+      { id: 'bed1_light', name: 'Bedside lamps', kind: 'dimmer', pin: 18, room: 'bed1', on: false, level: 40 },
+      { id: 'bed1_ac', name: 'Air conditioner', kind: 'switch', pin: 19, room: 'bed1', on: false },
+      { id: 'bed2_light', name: 'Ceiling light', kind: 'switch', pin: 21, room: 'bed2', on: false },
+      { id: 'bed2_lamp', name: 'Desk lamp', kind: 'switch', pin: 22, room: 'bed2', on: true },
+      { id: 'bed3_light', name: 'Ceiling light', kind: 'switch', pin: 23, room: 'bed3', on: false },
+      { id: 'bed3_ac', name: 'Air conditioner', kind: 'switch', pin: 32, room: 'bed3', on: false },
+      { id: 'bath_light', name: 'Bathroom light', kind: 'switch', pin: 33, room: 'bath', on: false },
+      { id: 'stair_lights', name: 'Step lights', kind: 'switch', pin: 2, room: 'hall', on: true },
+      { id: 'nook_light', name: 'Nook LED strip', kind: 'dimmer', pin: 4, room: 'hall', on: true, level: 80 },
+    ]).map((o) => ({ ...o, by: 'boot', changedAt: bootedAt }));
+const comfort = { min_c: 20, max_c: 26 };
+
+// the voice-light's command table, as in the firmware: several phrases per action
+const PHRASES = [
+  { phrase: 'Turn on the light', does: 'on' }, { phrase: 'Switch on the light', does: 'on' }, { phrase: 'Lights on', does: 'on' },
+  { phrase: 'Turn off the light', does: 'off' }, { phrase: 'Switch off the light', does: 'off' }, { phrase: 'Lights off', does: 'off' },
+  { phrase: 'Toggle the light', does: 'toggle' },
+];
+const voice = { ready: true, wake_word: 'Hi ESP', listening: false, heard: 0, last: null, lastAt: 0 };
+let voiceTimer = null;
+
+let temperature = 26.9, humidity = 61.4;
 function stepSensors(dt) {
+  node.rssi = Math.round((VOICE ? -61 : -58) + (Math.random() - 0.5) * 4);
+  if (VOICE) return;
+  // a slow warm afternoon: drifts up, the fan pulls it down, a little sensor noise
   const fan = outputs.find((o) => o.id === 'fan').on;
-  const target = fan ? 23.2 : 27.6;
-  temperature += (target - temperature) * 0.004 * dt + (Math.random() - 0.5) * 0.03;
+  temperature += ((fan ? 23.2 : 27.6) - temperature) * 0.004 * dt + (Math.random() - 0.5) * 0.03;
   humidity += ((fan ? 54 : 62) - humidity) * 0.003 * dt + (Math.random() - 0.5) * 0.08;
-  node.rssi = Math.round(-58 + (Math.random() - 0.5) * 4);
 }
 const r1 = (v) => Math.round(v * 10) / 10;
 
 // an hour of history, so the chart has something real-looking on first load
 const history = [];
-{
+if (!VOICE) {
   let t = 25.4, h = 58.9;
   for (let i = 0; i < HISTORY_LEN; i++) {
     t += (27.0 - t) * 0.03 + (Math.random() - 0.5) * 0.08;
@@ -65,16 +106,34 @@ const history = [];
   humidity = history.at(-1)[1];
 }
 
+const agoS = (t) => Math.max(0, Math.round((Date.now() - t) / 1000));
 const sensors = () => ({ temperature_c: r1(temperature), humidity_pct: r1(humidity), ok: true });
-const nodeInfo = () => ({ ...node, uptime_s: Math.floor((Date.now() - bootedAt) / 1000), heap_free: 201344 - Math.floor(Math.random() * 2048) });
-const state = () => ({ proto: PROTO, node: nodeInfo(), sensors: sensors(), outputs, comfort });
+const nodeInfo = () => ({ ...node, uptime_s: agoS(bootedAt), heap_free: (VOICE ? 96512 : 201344) - Math.floor(Math.random() * 2048) });
+const outputJson = ({ changedAt, ...o }) => ({ ...o, changed_ago_s: agoS(changedAt) });
+const voiceJson = () => ({
+  ready: voice.ready, wake_word: voice.wake_word, listening: voice.listening, heard: voice.heard,
+  last: voice.last ? { phrase: voice.last, ago_s: agoS(voice.lastAt) } : null,
+  phrases: PHRASES,
+});
+function state() {
+  const s = { proto: PROTO, node: nodeInfo() };
+  if (!VOICE) { s.sensors = sensors(); s.comfort = comfort; }   // no sensor: no "sensors" key at all
+  s.outputs = outputs.map(outputJson);
+  if (VOICE) s.voice = voiceJson();
+  s.people = people.map(personJson);
+  s.automations = automations.map(automationJson);
+  s.features = ['appliances'];     // this node takes appliances added from the app
+  s.free_pins = freePins();
+  s.clock = { synced: true };      // the mock uses this computer's clock; a board learns it from NTP or from the app
+  return s;
+}
 
-// Apply a command. Same rules as the firmware: unknown id → error; level 0–100; a dimmer
-// with level > 0 is on; "on" on a dimmer keeps its last level.
-function applyCommand(id, body) {
+// Change an output, from any source. Same rules as the firmware: unknown id → error; level 0–100;
+// a dimmer with level > 0 is on; "on" on a dimmer keeps its last level (or 100 if that was 0, so it lights).
+function applyCommand(id, body, by = 'app', req = undefined, rule = undefined) {
   const out = outputs.find((o) => o.id === id);
   if (!out) return { ok: false, error: `no output "${id}"` };
-  if (typeof body.on === 'boolean') out.on = body.on;
+  if (body.on === undefined && body.level === undefined) return { ok: false, error: 'send "on" or "level"' };
   if (body.level !== undefined) {
     if (out.kind !== 'dimmer') return { ok: false, error: `"${id}" is not a dimmer` };
     const lv = Math.round(Number(body.level));
@@ -82,13 +141,250 @@ function applyCommand(id, body) {
     out.level = lv;
     if (body.on === undefined) out.on = lv > 0;
   }
-  log(`set ${id} → ${JSON.stringify(out)}`);
-  broadcast({ type: 'state', state: state() });
-  return { ok: true, output: out };
+  if (typeof body.on === 'boolean') out.on = body.on;
+  if (out.kind === 'dimmer' && out.on && !out.level) out.level = 100;   // "on" after being slid to 0: light up
+  out.by = by;
+  out.changedAt = Date.now();
+  log(`${id} ${out.on ? 'ON' : 'OFF'}${out.level !== undefined ? ` ${out.level}%` : ''} (${by})`);
+  broadcast({ type: 'state', state: state(), change: { output: id, on: out.on, by, ...(req ? { req } : {}), ...(rule ? { rule } : {}) } });
+  return { ok: true, output: outputJson(out) };
 }
 
+// ---------------------------------------------------------------- the voice-light's board, acted out
+function wake() {
+  if (!VOICE) return;
+  voice.listening = true;
+  log('voice: wake word "Hi ESP", listening');
+  broadcast({ type: 'voice', event: 'wake' });
+  clearTimeout(voiceTimer);
+  voiceTimer = setTimeout(() => {
+    voice.listening = false;
+    log('voice: timeout, waiting for "Hi ESP"');
+    broadcast({ type: 'voice', event: 'timeout' });
+  }, VOICE_TIMEOUT_MS);
+}
+function say(phrase) {
+  const p = PHRASES.find((x) => x.phrase.toLowerCase() === String(phrase).toLowerCase());
+  if (!p) return { ok: false, error: `not a command: ${phrase}` };
+  if (!voice.listening) wake();
+  voice.heard += 1;
+  voice.last = p.phrase;
+  voice.lastAt = Date.now();
+  broadcast({ type: 'voice', event: 'command', phrase: p.phrase, does: p.does });
+  const lamp = outputs.find((o) => o.id === 'lamp');
+  applyCommand('lamp', { on: p.does === 'toggle' ? !lamp.on : p.does === 'on' }, 'voice');
+  wake(); // a follow-up command is allowed before the timeout, as in the firmware
+  return { ok: true };
+}
+const pressButton = () => applyCommand('lamp', { on: !outputs.find((o) => o.id === 'lamp').on }, 'button');
+
+// ---------------------------------------------------------------- who is here
+// Each app says who is using it ("identify": a name typed on that phone, and the kind of device).
+// There is no password: this is a name tag, not a login. The node keeps the last 8, online or gone.
+const MAX_PEOPLE = 8;
+const people = [];      // { id, name, device, key, online, since, seen }; key (a random id kept by that browser) is never sent out
+let clientSeq = 0;
+const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
+// what each person did from their app: the last 6 activations, newest first, and how many in all
+const actionJson = (a) => ({ kind: a.kind, ...(a.kind === 'output' ? { output: a.output, on: a.on, ...(a.level !== undefined ? { level: a.level } : {}) } : { op: a.op, name: a.name, ...(a.enabled !== undefined ? { enabled: a.enabled } : {}) }), ago_s: agoS(a.at) });
+const personJson = (p) => ({ id: p.id, name: p.name, device: p.device, online: p.online, since_ago_s: agoS(p.since), ...(p.online ? {} : { seen_ago_s: agoS(p.seen) }),
+  action_count: p.count || 0, actions: (p.actions || []).map(actionJson) });
+function record(socket, action) {
+  const p = people.find((x) => x.id === socket.cid);
+  if (!p) return;                                  // an app that never said who it is
+  p.actions = [{ ...action, at: Date.now() }, ...(p.actions || [])].slice(0, 6);
+  p.count = (p.count || 0) + 1;
+  broadcastPeople();
+}
+const broadcastPeople = () => broadcast({ type: 'people', people: people.map(personJson) });
+
+function identify(socket, msg) {
+  const name = clean(msg.name, 24), device = clean(msg.device, 24) || 'Unknown device', key = clean(msg.key, 32);
+  let p = people.find((x) => x.id === socket.cid);
+  if (!p) {
+    // the same browser reconnecting (a reload, Wi-Fi back) takes over its old place, even before the old socket is noticed gone;
+    // failing that, the same name on the same kind of device that had left
+    p = (key && people.find((x) => x.key === key)) || people.find((x) => !x.online && x.name === name && x.device === device);
+    if (p) { if (!p.online) p.since = Date.now(); p.id = socket.cid; }
+    else { p = { id: socket.cid, since: Date.now() }; people.unshift(p); }
+  }
+  Object.assign(p, { name, device, key: key || p.key, online: true, seen: Date.now() });
+  while (people.length > MAX_PEOPLE) {
+    const gone = people.map((x, i) => [x, i]).filter(([x]) => !x.online).sort((a, b) => a[0].seen - b[0].seen)[0];
+    if (!gone) break;
+    people.splice(gone[1], 1);
+  }
+  log(`here: ${name || 'Unnamed'} (${device})`);
+  broadcastPeople();
+}
+function leave(socket) {
+  const p = people.find((x) => x.id === socket.cid);
+  if (p && p.online) { p.online = false; p.seen = Date.now(); broadcastPeople(); }
+}
+const whoIs = (socket) => people.find((x) => x.id === socket.cid)?.name || 'Someone';
+
+// ---------------------------------------------------------------- automations
+// Stored and run on the node, so they work with every phone off. Each remembers who added it.
+//   when: { at: "HH:MM" } every day at that time (node's local time)
+//         { above_c: 26 } / { below_c: 20 } when the temperature crosses it (nodes with a sensor; 0.5 °C hysteresis)
+//   then: { output: "lamp", on: true }
+const MAX_AUTOMATIONS = 8;
+const automations = [];  // { id, name, when, then, enabled, by, created, lastRun, armed, lastKey }
+let autoSeq = 0;
+const automationJson = (a) => ({ id: a.id, name: a.name, when: a.when, then: a.then, enabled: a.enabled, by: a.by,
+  created_ago_s: agoS(a.created), ...(a.lastRun ? { last_run_ago_s: agoS(a.lastRun) } : {}) });
+const broadcastAutomations = (change) => broadcast({ type: 'automations', automations: automations.map(automationJson), change });
+
+function checkAutomation(a) {
+  const name = clean(a?.name, 40);
+  const w = a?.when || {}, t = a?.then || {};
+  let when;
+  if (typeof w.at === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(w.at)) when = { at: w.at };
+  else if (Number.isFinite(w.above_c) || Number.isFinite(w.below_c)) {
+    if (VOICE) return { error: 'This board has no temperature sensor' };
+    const v = Number(w.above_c ?? w.below_c);
+    if (v < 0 || v > 50) return { error: 'Temperature must be 0–50 °C' };
+    when = Number.isFinite(w.above_c) ? { above_c: Math.round(v * 2) / 2 } : { below_c: Math.round(v * 2) / 2 };
+  } else return { error: 'Say when: a time ("at") or a temperature ("above_c" / "below_c")' };
+  if (!outputs.some((o) => o.id === t.output)) return { error: `no output "${t.output}"` };
+  if (typeof t.on !== 'boolean') return { error: 'Say whether to switch it on or off' };
+  return { name, when, then: { output: t.output, on: t.on } };
+}
+
+function onAutomation(socket, msg) {
+  const by = whoIs(socket), op = msg.op;
+  if (op === 'add') {
+    if (automations.length >= MAX_AUTOMATIONS) return { ok: false, error: `The node holds ${MAX_AUTOMATIONS} automations; remove one first` };
+    const c = checkAutomation(msg.automation);
+    if (c.error) return { ok: false, error: c.error };
+    const a = { id: `a${++autoSeq}`, ...c, enabled: true, by, created: Date.now(), lastRun: 0, armed: true, lastKey: '' };
+    if (!a.name) a.name = autoName(a);
+    automations.push(a);
+    log(`automation added by ${by}: ${a.name}`);
+    record(socket, { kind: 'automation', op, name: a.name });
+    broadcastAutomations({ op, id: a.id, by });
+    return { ok: true, id: a.id };
+  }
+  const a = automations.find((x) => x.id === msg.id);
+  if (!a) return { ok: false, error: `no automation "${msg.id}"` };
+  if (op === 'remove') {
+    automations.splice(automations.indexOf(a), 1);
+    log(`automation removed by ${by}: ${a.name}`);
+    record(socket, { kind: 'automation', op, name: a.name });
+    broadcastAutomations({ op, id: a.id, by, name: a.name });
+    return { ok: true };
+  }
+  if (op === 'enable') {
+    if (typeof msg.enabled !== 'boolean') return { ok: false, error: 'send "enabled": true or false' };
+    a.enabled = msg.enabled;
+    if (a.enabled) a.armed = true;
+    log(`automation ${a.enabled ? 'resumed' : 'paused'} by ${by}: ${a.name}`);
+    record(socket, { kind: 'automation', op, name: a.name, enabled: a.enabled });
+    broadcastAutomations({ op, id: a.id, by, enabled: a.enabled });
+    return { ok: true };
+  }
+  return { ok: false, error: `unknown op "${op}"` };
+}
+function autoName(a) {
+  const out = outputs.find((o) => o.id === a.then.output)?.name || a.then.output;
+  const when = a.when.at ? `at ${a.when.at}` : a.when.above_c !== undefined ? `above ${a.when.above_c} °C` : `below ${a.when.below_c} °C`;
+  return `${out} ${a.then.on ? 'on' : 'off'} ${when}`;
+}
+
+// ---------------------------------------------------------------- appliances added from the app
+// The app can add an output to a room: one of the room's own fittings that isn't connected yet (by its id, e.g.
+// "stair_lights"), or a fixture placed on its floor ({ type, x, y } in room units). It drives a free GPIO, or no pin
+// yet ("pin": null: it is switched in the app only, until it's wired). Each remembers who added it.
+// A real board would keep these in flash; the firmware doesn't take them yet (docs/API.md).
+const ROOM_IDS = ['living', 'dining', 'kitchen', 'garage', 'hall', 'bed1', 'bed2', 'bed3', 'bath'];
+const FIXTURE_TYPES = ['pendant', 'lamp', 'strip', 'fan', 'socket'];
+// output-capable pins: ESP32 (room node) without the strapping and flash pins; for the voice-light (ESP32-S3) an
+// assumed set beside the mic, relay, LED and BOOT pins (check the PCB before wiring)
+const OUTPUT_PINS = VOICE ? [4, 5, 6, 7, 15, 16, 17, 18] : [2, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33];
+const MAX_ADDED = 12;
+const freePins = () => OUTPUT_PINS.filter((p) => !outputs.some((o) => o.pin === p));
+let applianceSeq = 0;
+function checkAppliance(a) {
+  const room = String(a?.room ?? '');
+  if (!ROOM_IDS.includes(room)) return { error: `no room "${room}"` };
+  const kind = a.kind === undefined ? 'switch' : a.kind;
+  if (kind !== 'switch' && kind !== 'dimmer') return { error: 'kind must be "switch" or "dimmer"' };
+  const pin = a.pin === null || a.pin === undefined ? null : Number(a.pin);
+  if (pin !== null && !freePins().includes(pin)) return { error: `GPIO ${a.pin} isn't free on this board` };
+  let id, fixture;
+  if (a.fixture) {
+    const f = a.fixture;
+    if (!FIXTURE_TYPES.includes(f.type)) return { error: `unknown fixture "${f.type}"` };
+    if (![f.x, f.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 30)) return { error: 'say where it goes: x and y in the room' };
+    fixture = { type: f.type, x: Math.round(f.x * 10) / 10, y: Math.round(f.y * 10) / 10 };
+    do id = `added${++applianceSeq}`; while (outputs.some((o) => o.id === id));
+  } else {
+    id = String(a.id ?? '');
+    if (!/^[a-z][a-z0-9_]{1,23}$/.test(id)) return { error: 'give the id of one of the room\'s fittings, or a fixture' };
+    if (outputs.some((o) => o.id === id)) return { error: `"${id}" is already connected` };
+  }
+  const name = clean(a.name, 40);
+  if (!name) return { error: 'give it a name' };
+  return { id, name, kind, pin, room, ...(fixture ? { fixture } : {}) };
+}
+function onAppliance(socket, msg) {
+  const by = whoIs(socket);
+  if (msg.op === 'add') {
+    if (outputs.filter((o) => o.added).length >= MAX_ADDED) return { ok: false, error: `The node holds ${MAX_ADDED} added appliances; remove one first` };
+    const c = checkAppliance(msg.appliance);
+    if (c.error) return { ok: false, error: c.error };
+    const o = { ...c, on: false, ...(c.kind === 'dimmer' ? { level: 100 } : {}), added: true, added_by: by, by: 'app', changedAt: Date.now() };
+    outputs.push(o);
+    log(`appliance added by ${by}: ${o.name} in ${o.room}, ${o.pin === null ? 'not wired yet' : `GPIO ${o.pin}`}`);
+    record(socket, { kind: 'appliance', op: 'add', name: o.name });
+    broadcast({ type: 'state', state: state() });
+    return { ok: true, id: o.id };
+  }
+  if (msg.op === 'remove') {
+    const o = outputs.find((x) => x.id === msg.id);
+    if (!o) return { ok: false, error: `no output "${msg.id}"` };
+    if (!o.added) return { ok: false, error: `"${o.name}" is set in the node's config.h, not added from the app` };
+    outputs.splice(outputs.indexOf(o), 1);
+    const gone = automations.filter((a) => a.then.output === o.id);       // an automation can't switch what isn't there
+    for (const a of gone) automations.splice(automations.indexOf(a), 1);
+    log(`appliance removed by ${by}: ${o.name}${gone.length ? ` (and ${gone.length} automation${gone.length > 1 ? 's' : ''})` : ''}`);
+    record(socket, { kind: 'appliance', op: 'remove', name: o.name });
+    broadcast({ type: 'state', state: state() });
+    return { ok: true };
+  }
+  return { ok: false, error: `unknown op "${msg.op}"` };
+}
+
+// every second: time rules fire once in their minute; temperature rules fire when the reading crosses the line
+function runAutomations() {
+  const now = new Date(), hm = now.toTimeString().slice(0, 5), today = now.toDateString();
+  for (const a of automations) {
+    if (!a.enabled) continue;
+    let fire = false;
+    if (a.when.at) {
+      const key = `${today} ${hm}`;
+      if (hm === a.when.at && a.lastKey !== key) { a.lastKey = key; fire = true; }
+    } else if (!VOICE) {
+      const above = a.when.above_c !== undefined, line = above ? a.when.above_c : a.when.below_c;
+      const past = above ? temperature > line : temperature < line;
+      const back = above ? temperature < line - 0.5 : temperature > line + 0.5;
+      if (past && a.armed) { a.armed = false; fire = true; }
+      else if (back) a.armed = true;
+    }
+    if (fire) {
+      a.lastRun = Date.now();
+      log(`automation ran: ${a.name}`);
+      applyCommand(a.then.output, { on: a.then.on }, 'automation', undefined, a.id);
+      broadcastAutomations({ op: 'ran', id: a.id });
+    }
+  }
+}
+setInterval(runAutomations, 1000);
+// the app pings every 10 s: a connection silent for 30 s is gone (a phone that slept or lost Wi-Fi)
+setInterval(() => { for (const c of clients) if (Date.now() - c.heard > 30000) c.destroy(); }, 5000);
+
 // ---------------------------------------------------------------- HTTP
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.json': 'application/json' };
 const later = (fn) => setTimeout(fn, LATENCY_MS);
 
 function sendJson(res, code, obj) {
@@ -96,6 +392,11 @@ function sendJson(res, code, obj) {
     res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(obj));
   });
+}
+function readJson(req, cb) {
+  let raw = '';
+  req.on('data', (c) => (raw += c));
+  req.on('end', () => { try { cb(null, JSON.parse(raw || '{}')); } catch { cb(new Error('body is not JSON')); } });
 }
 
 const server = http.createServer((req, res) => {
@@ -105,20 +406,20 @@ const server = http.createServer((req, res) => {
     return res.end();
   }
   if (url.pathname === '/api/state' && req.method === 'GET') return sendJson(res, 200, state());
-  if (url.pathname === '/api/history' && req.method === 'GET') return sendJson(res, 200, { interval_s: HISTORY_INTERVAL_S, samples: history });
+  if (url.pathname === '/api/history' && req.method === 'GET') return sendJson(res, 200, { interval_s: VOICE ? 0 : HISTORY_INTERVAL_S, samples: history });
   const m = url.pathname.match(/^\/api\/outputs\/([\w-]+)$/);
   if (m && req.method === 'POST') {
-    let raw = '';
-    req.on('data', (c) => (raw += c));
-    req.on('end', () => {
-      let body;
-      try { body = JSON.parse(raw || '{}'); } catch { return sendJson(res, 400, { ok: false, error: 'body is not JSON' }); }
-      const r = applyCommand(m[1], body);
+    return readJson(req, (err, body) => {
+      if (err) return sendJson(res, 400, { ok: false, error: err.message });
+      const r = applyCommand(m[1], body, 'app');
       sendJson(res, r.ok ? 200 : 400, r);
     });
-    return;
   }
-  if (url.pathname.startsWith('/api/')) return sendJson(res, 404, { ok: false, error: 'not found' });
+  if (VOICE && url.pathname === '/mock/say' && req.method === 'POST') {
+    return readJson(req, (err, body) => { const r = err ? { ok: false, error: err.message } : say(body.phrase); sendJson(res, r.ok ? 200 : 400, r); });
+  }
+  if (VOICE && url.pathname === '/mock/button' && req.method === 'POST') return sendJson(res, 200, pressButton());
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/mock/')) return sendJson(res, 404, { ok: false, error: 'not found' });
 
   // static app
   const file = path.join(APP_DIR, decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname));
@@ -139,23 +440,26 @@ server.on('upgrade', (req, socket) => {
   const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
   socket.setNoDelay(true);
+  socket.cid = `c${++clientSeq}`;
   clients.add(socket);
   log(`ws client connected (${clients.size})`);
-  send(socket, { type: 'hello', state: state() });
+  send(socket, { type: 'hello', you: socket.cid, state: state() });
 
   let buf = Buffer.alloc(0);
+  socket.heard = Date.now();
+  const drop = () => { if (clients.delete(socket)) { log(`ws client gone (${clients.size})`); leave(socket); } };
   socket.on('data', (chunk) => {
+    socket.heard = Date.now();
     buf = Buffer.concat([buf, chunk]);
     for (;;) {
       const f = readFrame(buf);
       if (!f) break;
       buf = buf.subarray(f.length);
-      if (f.opcode === 0x8) { socket.end(frame(Buffer.alloc(0), 0x8)); return; }
+      if (f.opcode === 0x8) { socket.end(frame(Buffer.alloc(0), 0x8)); drop(); return; }
       if (f.opcode === 0x9) { socket.write(frame(f.payload, 0xA)); continue; }
       if (f.opcode === 0x1) onMessage(socket, f.payload.toString('utf8'));
     }
   });
-  const drop = () => { if (clients.delete(socket)) log(`ws client gone (${clients.size})`); };
   socket.on('close', drop);
   socket.on('error', drop);
 });
@@ -191,9 +495,14 @@ function onMessage(socket, text) {
   if (msg.type === 'get') return send(socket, { type: 'state', state: state() });
   if (msg.type === 'set') {
     const { output, req: rq, type, ...body } = msg;
-    const r = applyCommand(output, body);
-    return send(socket, { type: 'ack', req: rq, ...r });
+    const r = applyCommand(output, body, 'app', rq);
+    send(socket, { type: 'ack', req: rq, ...r });
+    if (r.ok) record(socket, { kind: 'output', output, on: r.output.on, ...(r.output.kind === 'dimmer' && body.level !== undefined ? { level: r.output.level } : {}) });
+    return;
   }
+  if (msg.type === 'identify') return identify(socket, msg);
+  if (msg.type === 'automation') return send(socket, { type: 'ack', req: msg.req, ...onAutomation(socket, msg) });
+  if (msg.type === 'appliance') return send(socket, { type: 'ack', req: msg.req, ...onAppliance(socket, msg) });
   send(socket, { type: 'error', req: msg.req, error: `unknown type "${msg.type}"` });
 }
 
@@ -203,18 +512,37 @@ setInterval(() => {
   const now = Date.now();
   stepSensors((now - last) / 1000);
   last = now;
-  broadcast({ type: 'telemetry', sensors: sensors(), node: { rssi: node.rssi, uptime_s: nodeInfo().uptime_s } });
+  const t = { type: 'telemetry', node: { rssi: node.rssi, uptime_s: agoS(bootedAt) } };
+  if (!VOICE) t.sensors = sensors();
+  broadcast(t);
 }, TELEMETRY_MS);
 
-setInterval(() => {
-  const s = [r1(temperature), r1(humidity)];
-  history.push(s);
-  if (history.length > HISTORY_LEN) history.shift();
-  broadcast({ type: 'sample', interval_s: HISTORY_INTERVAL_S, sample: s });
-}, HISTORY_INTERVAL_S * 1000);
+if (!VOICE) {
+  setInterval(() => {
+    const s = [r1(temperature), r1(humidity)];
+    history.push(s);
+    if (history.length > HISTORY_LEN) history.shift();
+    broadcast({ type: 'sample', interval_s: HISTORY_INTERVAL_S, sample: s });
+  }, HISTORY_INTERVAL_S * 1000);
+}
+
+// keyboard, to act out the voice-light board from this terminal
+if (VOICE && process.stdin.isTTY) {
+  process.stdin.setRawMode(true);
+  process.stdin.on('data', (k) => {
+    const c = k.toString();
+    if (c === 'q' || c === '\u0003') process.exit(0);
+    if (c === 'w') wake();
+    if (c === '1') say('Turn on the light');
+    if (c === '0') say('Turn off the light');
+    if (c === 't') say('Toggle the light');
+    if (c === 'b') pressButton();
+  });
+}
 
 function log(s) { console.log(`${new Date().toISOString().slice(11, 19)}  ${s}`); }
 
 server.listen(PORT, () => {
-  log(`HomeNode mock on http://localhost:${PORT}  (app + /api + /ws, ${LATENCY_MS} ms simulated latency)`);
+  log(`${VOICE ? 'Voice-light' : 'HomeNode'} mock on http://localhost:${PORT}  (app + /api + /ws, ${LATENCY_MS} ms simulated latency)`);
+  if (VOICE) log('keys: w = "Hi ESP", 1 = lights on, 0 = lights off, t = toggle, b = BOOT button, q = quit');
 });

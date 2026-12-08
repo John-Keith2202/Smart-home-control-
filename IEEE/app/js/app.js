@@ -1,13 +1,20 @@
-// HomeNode app — talks to one ESP32 node over its local HTTP + WebSocket API (docs/API.md).
+// HomeNode app: talks to one ESP32 node over its local HTTP + WebSocket API (docs/API.md).
 //
-// Connection model (baseline):
+// Connection model:
 //   1. Work out the node's address: the saved one, or the page's own host when the node served this page.
 //   2. Open a WebSocket to ws://<node>/ws. The node answers with "hello" + the full state, then pushes
-//      "telemetry" every 2 s, "sample" every 30 s and "state" whenever an output changes.
-//   3. Load the last hour of readings once over HTTP (GET /api/history).
+//      "telemetry" every 2 s, "state" whenever an output changes (with who changed it), "sample" every 30 s
+//      on nodes with a sensor, and "voice" events on nodes with on-chip voice control.
+//   3. Nodes with a sensor: load the last hour of readings once over HTTP (GET /api/history).
 //   4. Commands go over the WebSocket ("set", acknowledged with "ack"); if the socket is down they fall back
 //      to HTTP POST /api/outputs/:id. Every command is shown at once and rolled back if the node does not confirm.
 //   5. A "ping" every 10 s measures the round trip. A dropped socket reconnects with back-off (1 s → 10 s).
+//   6. On connecting, the app says who is using it ("identify": a name typed on this phone, the kind of device,
+//      and the time, so a node without internet still knows the clock). The node tells every app who is here
+//      ("people") and keeps the automations, which run on the node and remember who added them ("automations").
+//
+// The screen adapts to what the node has: a sensor (temperature tiles, chart), voice (voice tiles and panel),
+// and any number of outputs (one control row each).
 (() => {
   'use strict';
 
@@ -21,6 +28,7 @@
   const signed = (v) => (v < 0 ? MINUS + nf0.format(-v) : nf0.format(v));
   const clock = (d) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   const clockS = (d) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const quote = (s) => `“${s}”`;
 
   // ------------------------------------------------------------------ app state (one source for every block)
   const app = {
@@ -32,20 +40,56 @@
     offlineSince: null,
     via: null,                   // 'WebSocket' | 'HTTP'
     pending: new Map(),          // req → { id, prev, t0, timer, via }
+    ownReqs: new Set(),          // requests this app sent, so the node's echo of them is not logged twice
     rowError: new Map(),         // output id → message
     log: [],                     // activity, newest first
+    you: null,                   // the node's id for this app's connection, to mark "You" among the people
+    waiters: new Map(),          // req → { resolve, reject, timer } for requests that wait for the node's answer
   };
+
+  // who is using this phone: a name tag the person types, not a login (there is no password yet)
+  const stored = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+  const me = { name: stored('homenode.name').trim(), device: deviceLabel(), key: browserKey() };
+  // a random id for this browser, so a reload takes over its old place in "Who's here" instead of showing twice
+  function browserKey() {
+    try {
+      let k = localStorage.getItem('homenode.key');
+      if (!k) { k = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('homenode.key', k); }
+      return k;
+    } catch { return ''; }
+  }
+  function deviceLabel() {
+    const ua = navigator.userAgent;
+    if (/iPhone/.test(ua)) return 'iPhone';
+    if (/iPad/.test(ua)) return 'iPad';
+    if (/Android/.test(ua)) return /Mobile/.test(ua) ? 'Android phone' : 'Android tablet';
+    if (/CrOS/.test(ua)) return 'Chromebook';
+    if (/Macintosh/.test(ua)) return 'Mac';
+    if (/Windows/.test(ua)) return 'Windows PC';
+    if (/Linux/.test(ua)) return 'Linux computer';
+    return 'Browser';
+  }
+
+  // ------------------------------------------------------------------ what this node has
+  const S = () => app.state;
+  const hasSensor = () => !!S()?.sensors && S().node?.sensor !== 'none';
+  const voiceOf = () => S()?.voice || null;
+  const comfortOf = () => S()?.comfort || { min_c: 20, max_c: 26 };
+  const roomName = () => S()?.node?.name || 'Your room';
 
   // ------------------------------------------------------------------ where is the node?
   const saved = () => (localStorage.getItem('homenode.address') || '').trim();
   function nodeHost() {
     const a = saved();
     if (a) return a.replace(/^https?:\/\//, '').replace(/\/+$/, '');
-    if (location.protocol.startsWith('http')) return location.host;
-    return null; // opened from file:// with no address saved
+    if (location.protocol.startsWith('http') && !window.Capacitor) return location.host;
+    return null; // opened from file://, or the Android app (its page is localhost), with no address saved
   }
-  const httpBase = () => `http://${nodeHost()}`;
-  const wsUrl = () => `ws://${nodeHost()}/ws`;
+  // Served over https (e.g. through a tunnel) by the node itself: talk back to that same host over https/wss.
+  // A node at a saved address is still plain http, which an https page can't reach (see connect()).
+  const sameSecureHost = () => location.protocol === 'https:' && !saved();
+  const httpBase = () => `${sameSecureHost() ? 'https' : 'http'}://${nodeHost()}`;
+  const wsUrl = () => `${sameSecureHost() ? 'wss' : 'ws'}://${nodeHost()}/ws`;
 
   // ------------------------------------------------------------------ transport
   let ws = null, retry = 0, retryTimer = null, pingTimer = null, reqSeq = 0;
@@ -55,21 +99,21 @@
     clearTimeout(retryTimer);
     if (ws) { ws.onclose = null; ws.close(); ws = null; }
     if (!nodeHost()) { setConn('unset'); return; }
-    if (location.protocol === 'https:') {
+    if (location.protocol === 'https:' && !sameSecureHost()) {
       // Browsers block ws:// and http:// calls from an https page (mixed content).
       setConn('offline', 'This page is on https, so the browser blocks calls to the node. Open the app from the node itself.');
       return;
     }
     setConn(app.state ? 'offline' : 'connecting');
     let sock;
-    try { sock = new WebSocket(wsUrl()); } catch (e) { scheduleRetry(); return; }
+    try { sock = new WebSocket(wsUrl()); } catch { scheduleRetry(); return; }
     ws = sock;
     sock.onopen = () => {
       retry = 0;
       app.via = 'WebSocket';
       setConn('live');
-      addLog(app.log.length ? 'Reconnected' : 'Connected', `WebSocket to ${nodeHost()}`);
-      loadHistory();
+      addLog(app.log.length ? 'Reconnected' : 'Connected', `WebSocket to ${nodeHost()}`, false, 'link');
+      identify();
       ping();
       clearInterval(pingTimer);
       pingTimer = setInterval(ping, PING_MS);
@@ -83,7 +127,7 @@
       clearInterval(pingTimer);
       if (ws !== sock) return;
       ws = null;
-      if (app.conn === 'live') addLog('Link dropped', 'Trying again', true);
+      if (app.conn === 'live') addLog('Link dropped', 'Trying again', true, 'link');
       setConn('offline');
       scheduleRetry();
     };
@@ -98,6 +142,17 @@
 
   function send(obj) { if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify(obj)); return true; } return false; }
   function ping() { send({ type: 'ping', req: nextReq(), t: performance.now() }); }
+  const identify = () => send({ type: 'identify', name: me.name, device: me.device, key: me.key, time: Date.now(), tz_min: -new Date().getTimezoneOffset() });
+
+  // a request that waits for the node's "ack": resolves with it, or fails with the node's reason
+  function ask(obj) {
+    return new Promise((resolve, reject) => {
+      const req = nextReq();
+      if (!send({ ...obj, req })) { reject(new Error('Not connected to the node')); return; }
+      const timer = setTimeout(() => { app.waiters.delete(req); reject(new Error('No reply from the node')); }, ACK_TIMEOUT_MS);
+      app.waiters.set(req, { resolve, reject, timer });
+    });
+  }
 
   async function http(path, opts = {}) {
     const ctl = new AbortController();
@@ -119,19 +174,48 @@
   }
 
   // ------------------------------------------------------------------ messages from the node
+  // "_ago_s" figures from the node become clock times here, once, when they arrive (the node has no clock)
+  function absorbState(st) {
+    const now = Date.now();
+    for (const o of st.outputs || []) o.changedAt = new Date(now - (o.changed_ago_s ?? 0) * 1000);
+    if (st.voice?.last) st.voice.last.at = new Date(now - (st.voice.last.ago_s ?? 0) * 1000);
+    if (st.node) st.node.bootedAt = new Date(now - (st.node.uptime_s ?? 0) * 1000);
+    if (st.people) absorbPeople(st.people);
+    if (st.automations) absorbAutomations(st.automations);
+    return st;
+  }
+  const back = (s) => new Date(Date.now() - (s ?? 0) * 1000);
+  function absorbPeople(list) {
+    for (const p of list) {
+      p.sinceAt = back(p.since_ago_s);
+      if (p.seen_ago_s != null) p.seenAt = back(p.seen_ago_s);
+      for (const a of p.actions || []) a.at = back(a.ago_s);
+    }
+    return list;
+  }
+  function absorbAutomations(list) {
+    for (const a of list) { a.createdAt = back(a.created_ago_s); if (a.last_run_ago_s != null) a.lastRunAt = back(a.last_run_ago_s); }
+    return list;
+  }
+
   function onMessage(msg) {
     switch (msg.type) {
       case 'hello':
-      case 'state':
-        app.state = msg.state;
-        // a state from the node is the truth: drop optimistic values no longer pending
+        app.you = msg.you || null;
+        // falls through
+      case 'state': {
+        const firstState = !app.state;
+        app.state = absorbState(msg.state);
+        if (msg.change) logChange(msg.change);
+        if (hasSensor() && (firstState || msg.type === 'hello') && !app.history) loadHistory();
         render();
         break;
+      }
       case 'telemetry':
         if (!app.state) return;
-        app.state.sensors = msg.sensors;
+        if (msg.sensors) app.state.sensors = msg.sensors;
         Object.assign(app.state.node, msg.node);
-        renderReadings();
+        renderReadout(); renderFacts(); renderRoom(); renderClimate(); renderRoomGlance();
         break;
       case 'sample':
         if (!app.history) app.history = { interval_s: msg.interval_s, samples: [] };
@@ -140,31 +224,89 @@
         app.history.endedAt = new Date();
         renderChart();
         break;
+      case 'voice':
+        onVoice(msg);
+        break;
+      case 'people':
+        if (!app.state) return;
+        app.state.people = absorbPeople(msg.people || []);
+        renderPeople();
+        renderUsers();
+        break;
+      case 'automations':
+        if (!app.state) return;
+        app.state.automations = absorbAutomations(msg.automations || []);
+        if (msg.change) logAutomation(msg.change);
+        renderAutomations();
+        break;
       case 'pong':
         app.rtt = Math.round(performance.now() - msg.t);
         renderLink();
         break;
-      case 'ack':
+      case 'ack': {
+        const w = app.waiters.get(msg.req);
+        if (w) {
+          clearTimeout(w.timer);
+          app.waiters.delete(msg.req);
+          if (msg.ok) w.resolve(msg); else w.reject(new Error(msg.error || 'The node said no'));
+          break;
+        }
         settle(msg.req, msg.ok, msg.error, msg.output);
         break;
+      }
       case 'error':
-        addLog('Node refused a message', msg.error, true);
+        addLog('Node refused a message', msg.error, true, 'link');
         break;
     }
   }
 
+  // wake word, command heard, back to waiting: the state that follows carries the truth, this is for speed
+  function onVoice(msg) {
+    const v = voiceOf();
+    if (!v) return;
+    if (msg.event === 'wake') v.listening = true;
+    if (msg.event === 'timeout') v.listening = false;
+    if (msg.event === 'command') { v.heard = (v.heard || 0) + 1; v.last = { phrase: msg.phrase, at: new Date() }; }
+    renderReadout(); renderVoice();
+  }
+
+  const BY_WORDS = { voice: 'by voice', button: 'with the button on the board', app: 'from the app', automation: 'by an automation', restored: 'as it was before a power cut', boot: 'at start-up' };
+  const automationName = (id) => S()?.automations?.find((a) => a.id === id)?.name;
+  function logChange(ch) {
+    if (ch.req && app.ownReqs.has(ch.req)) return;          // our own command: its ack logs it, with the round trip
+    const out = S()?.outputs.find((o) => o.id === ch.output);
+    const what = `${out?.name || ch.output} switched ${ch.on ? 'on' : 'off'}`;
+    const v = voiceOf();
+    const how = ch.by === 'voice' && v?.last ? `By voice: ${quote(v.last.phrase)}`
+      : ch.by === 'button' ? 'With the BOOT button on the board'
+      : ch.by === 'app' ? 'From another phone or app'
+      : ch.by === 'automation' ? `By automation ${quote(automationName(ch.rule) || ch.rule || '')}`
+      : `${BY_WORDS[ch.by] || ch.by}`.replace(/^./, (c) => c.toUpperCase());
+    addLog(what, how, false, ch.by);
+  }
+
+  // an automation was added, removed, paused or resumed, on this phone or another
+  function logAutomation(ch) {
+    if (ch.op === 'ran') return;                       // the output change it made is logged on its own
+    const name = ch.name || automationName(ch.id) || 'An automation';
+    if (ch.op === 'add') addLog(`New automation ${quote(name)}`, `Added by ${ch.by}`, false, 'automation');
+    else if (ch.op === 'remove') addLog(`Automation removed`, `${quote(name)}, by ${ch.by}`, false, 'automation');
+    else if (ch.op === 'enable') addLog(`${quote(name)} ${ch.enabled ? 'resumed' : 'paused'}`, `By ${ch.by}`, false, 'automation');
+  }
+
   // ------------------------------------------------------------------ commands
   function setOutput(id, patch) {
-    const out = app.state?.outputs.find((o) => o.id === id);
+    const out = S()?.outputs.find((o) => o.id === id);
     if (!out) return;
-    const prev = { on: out.on, level: out.level };
-    Object.assign(out, patch);                       // show it at once
+    const prev = { on: out.on, level: out.level, by: out.by, changedAt: out.changedAt };
+    Object.assign(out, patch, { by: 'app', changedAt: new Date() });   // show it at once
     if (patch.level !== undefined && patch.on === undefined) out.on = patch.level > 0;
     app.rowError.delete(id);
     const req = nextReq();
+    app.ownReqs.add(req);
     const entry = { id, prev, patch, t0: performance.now(), via: 'WebSocket' };
     app.pending.set(req, entry);
-    renderControls(); renderSummary();
+    renderOutputs();
 
     if (send({ type: 'set', req, output: id, ...patch })) {
       entry.timer = setTimeout(() => settle(req, false, 'No reply from the node'), ACK_TIMEOUT_MS);
@@ -181,17 +323,17 @@
     if (!p) return;
     clearTimeout(p.timer);
     app.pending.delete(req);
-    const out = app.state?.outputs.find((o) => o.id === p.id);
+    const out = S()?.outputs.find((o) => o.id === p.id);
     const ms = Math.round(performance.now() - p.t0);
     if (ok) {
-      if (out && confirmed) Object.assign(out, confirmed);
-      addLog(describe(out, p.patch), `${nf0.format(ms)} ms over ${p.via}`);
+      if (out && confirmed) { const { changed_ago_s, ...rest } = confirmed; Object.assign(out, rest); }
+      addLog(describe(out, p.patch), `From this app, ${nf0.format(ms)} ms`, false, 'app');
     } else {
       if (out) Object.assign(out, p.prev);          // roll back
       app.rowError.set(p.id, `${error || 'Failed'}. Try again.`);
-      addLog(`${out?.name || p.id}: not changed`, error || 'Failed', true);
+      addLog(`${out?.name || p.id}: not changed`, error || 'Failed', true, 'app');
     }
-    renderControls(); renderSummary();
+    renderOutputs();
   }
 
   function describe(out, patch) {
@@ -211,34 +353,226 @@
     render();
   }
 
-  function addLog(what, how, err = false) {
-    app.log.unshift({ what, how, err, at: new Date() });
-    app.log.length = Math.min(app.log.length, 4);
-    renderActivity();
+  // kind picks the chip's icon: voice | button | app | restored | link
+  function addLog(what, how, err = false, kind = 'app') {
+    app.log.unshift({ what, how, err, kind, at: new Date() });
+    app.log.length = Math.min(app.log.length, 6);
+    if (err) showToast(what, how);
   }
+
+  // ------------------------------------------------------------------ icons (24×24 outline)
+  const ICON = {
+    temp: '<path d="M10 14.5V5a2 2 0 1 1 4 0v9.5a4 4 0 1 1-4 0z"/><path d="M12 10v6"/><path d="M17 6h3M17 9h2"/>',
+    drop: '<path d="M12 3.5s6 6.4 6 10.5a6 6 0 0 1-12 0c0-4.1 6-10.5 6-10.5z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5"/>',
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
+    bulb: '<path d="M9 17h6M10 20.5h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5.9 1.2.9 2V17h5.4v-1.2c0-.8.3-1.5.9-2A6 6 0 0 0 12 3z"/>',
+    pendant: '<path d="M12 2v5"/><path d="M5 15a7 7 0 0 1 14 0z"/><path d="M10 18a2 2 0 0 0 4 0"/>',
+    floorlamp: '<path d="M8 3h8l2.5 7h-13z"/><path d="M12 10v10M8.5 21h7"/>',
+    strip: '<path d="M3 5h18v3H3z"/><path d="M6.5 8v1M10 8v1M14 8v1M17.5 8v1"/><path d="M5 13l-1.5 3M9.5 13l-.5 3M14.5 13l.5 3M19 13l1.5 3"/><path d="M4 20h16"/>',
+    fan: '<circle cx="12" cy="10" r="1.4"/><path d="M12 8.6C12 5 13.5 3 15.5 3.6 17.4 4.2 16 7.6 13.2 9.2M13.3 10.6c3.1 1.8 4 4.2 2.6 5.6-1.4 1.4-3.9-1.2-4-4.4M10.7 10.6C7.6 12.4 5 12 4.6 10c-.4-2 3.3-2.6 6-1"/><path d="M12 11.5V20M8.5 21h7"/>',
+    plug: '<path d="M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0z"/><path d="M12 16.5V21"/>',
+    hand: '<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11M11 10.5V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v8.5a6.5 6.5 0 0 1-13 0V11a1.5 1.5 0 0 1 3 0"/>',
+    phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+    link: '<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.2a9.5 9.5 0 0 1 13 0M8.6 15.3a5 5 0 0 1 6.8 0"/><circle cx="12" cy="18.6" r="1" fill="currentColor"/>',
+    restore: '<path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5"/>',
+    auto: '<circle cx="12" cy="13.5" r="7"/><path d="M12 10v3.5l2.5 2"/><path d="M9.5 3h5M12 3v3.5"/>',
+    person: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+    up: '<path d="m6 15 6-6 6 6"/>',
+    stairs: '<path d="M3.5 20.5h4.5v-4h4v-4h4v-4h4.5"/><path d="M3.5 20.5v-2.5"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    hood: '<path d="M9.5 3.5h5v5h-5zM4 12.5 9.5 8.5h5l5.5 4z"/><path d="M8 16.5v3M12 16.5v4M16 16.5v3"/>',
+    kettle: '<path d="M6.5 9.5h10l-1 10h-8z"/><path d="M8 9.5 9 6h5l1 3.5M16.5 11.5h1.5a2 2 0 0 1 0 4h-1.9"/><path d="M10 3.5h3"/>',
+    garage: '<path d="M3 20V9l9-5 9 5v11"/><path d="M6.5 20v-8h11v8M6.5 14.5h11M6.5 17h11"/>',
+    ac: '<rect x="3" y="5" width="18" height="7" rx="2"/><path d="M6.5 9.5h11M8 15.5l-1 3M12 15.5v3.5M16 15.5l1 3"/>',
+    tablelamp: '<path d="M8 4h8l3 8H5z"/><path d="M12 12v6M8.5 20h7"/>',
+    desklamp: '<path d="M5 20h8M9 20l3-8 5 2"/><path d="m15.5 5.5 4 4-3 2.5-4-4z"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+  };
+  const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name] || ICON.plug}</svg>`;
+  const GLYPH_FOR = { light: 'pendant', lamp: 'strip', fan: 'fan', dining_light: 'pendant', kitchen_light: 'pendant', hood: 'hood', kettle: 'kettle',
+    garage_door: 'garage', garage_light: 'strip', bed1_light: 'tablelamp', bed1_ac: 'ac', bed2_light: 'pendant', bed2_lamp: 'desklamp', bed3_light: 'pendant', bed3_ac: 'ac', bath_light: 'strip', stair_lights: 'stairs', nook_light: 'strip' };
+  const FIXTURE_GLYPH = { pendant: 'pendant', lamp: 'floorlamp', strip: 'strip', fan: 'fan', socket: 'plug' };
+  const glyphOf = (o) => GLYPH_FOR[o.id] || (o.fixture && FIXTURE_GLYPH[o.fixture.type]) || (o.kind === 'dimmer' ? 'floorlamp' : 'bulb');
+  const canAdd = () => !!S()?.features?.includes('appliances');
+  // which room an output is in (rooms.js); what its two states are called
+  const { ROOMS, ORDER } = Rooms;
+  const roomOf = (o) => Scene.roomOf(o);
+  const roomOutputs = (id) => (S()?.outputs || []).filter((o) => roomOf(o) === id);
+  const stateWord = (o, on) => (o.id === 'garage_door' ? (on ? 'open' : 'closed') : on ? 'on' : 'off');
+  const cap = (w) => w[0].toUpperCase() + w.slice(1);
+  let roomId = 'living';             // the room the room view shows
+  const inRoom = (id) => ROOMS[id].phrase || (/\d$/.test(ROOMS[id].name) ? ROOMS[id].name.toLowerCase() : `the ${ROOMS[id].name.toLowerCase()}`);   // "in bedroom 1", "in the kitchen"
+  const KIND_ICON = { voice: 'mic', button: 'hand', app: 'phone', restored: 'restore', link: 'link', boot: 'restore', automation: 'auto' };
+
+  // a dotted bar: n dots, the first `filled` of them lit
+  const dots = (n, filled, cls = '') => `<span class="dots ${cls}" aria-hidden="true">${Array.from({ length: n }, (_, i) => `<i${i < filled ? ' class="on"' : ''}></i>`).join('')}</span>`;
+  const unit = (v, u) => `${v}<small>${u}</small>`;
 
   // ------------------------------------------------------------------ rendering
   function render() {
-    renderHeadline();
-    renderReadings();
+    applyPanel();
+    renderTop();
+    renderRoom();
+    renderReadout();
+    renderScene();
+    renderSky();
     renderControls();
-    renderSummary();
     renderFacts();
     renderLink();
+    renderClimate();
     renderChart();
-    renderActivity();
+    renderVoice();
+    renderPeople();
+    renderAutomations();
+    renderUsers();
     renderHow();
   }
+  function renderOutputs() { renderControls(); renderScene(); renderReadout(); }   // renderControls also does the room view's list
 
-  const S = () => app.state;
-  const comfortOf = () => S()?.comfort || { min_c: 20, max_c: 26 };
-  const roomName = () => S()?.node?.name || 'Your room';
+  // how an output got to where it is: "On by voice, 18:52"
+  function provenance(o) {
+    if (!o.by || o.by === 'boot') return `${cap(stateWord(o, o.on))} since start-up`;
+    return `${cap(stateWord(o, o.on))} ${BY_WORDS[o.by] || o.by}, ${clock(o.changedAt || new Date())}`;
+  }
 
-  function renderHeadline() {
-    const h = bind('headline'), f = bind('finding'), btn = bind('findingAction');
+  // ---- the header's glass: the time and the weather outside, the living room's temperature, the daylight
+  const greet = (h) => (h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening');
+  const firstName = () => (me.name || '').split(/\s+/)[0];
+  // how much daylight there is outside, 0…100: measured sunlight from the weather when it is fresh, otherwise
+  // the sun's height from the clock, dimmed by the cloud cover if we know it
+  function daylightPct(info) {
+    const w = Weather.current(), fresh = w && Weather.state() === 'ok' && !info.preview;
+    if (fresh && w.rad != null) return Math.min(100, Math.round(w.rad / 9.5));
+    const clouds = w && !info.preview ? 1 - 0.75 * Math.pow((w.cloud ?? 0) / 100, 3.4) : 1;
+    return Math.round(100 * info.day * (0.04 + 0.96 * info.height) * clouds);
+  }
+  const LIGHT_WORD = (p) => (p < 1 ? 'Dark outside' : p < 12 ? 'Dim outside' : p < 40 ? 'Soft light' : p < 75 ? 'Bright' : 'Full sun');
+  // a point on the arc (centre 32,34, radius 26, from the left end over the top to the right end)
+  const arcAt = (t) => [32 - 26 * Math.cos(Math.PI * t), 34 - 26 * Math.sin(Math.PI * t)];
+
+  function renderTop() {
+    const now = Daylight.now(), info = Daylight.at(now);
+    bind('today').textContent = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    bind('today').setAttribute('datetime', now.toISOString().slice(0, 10));
+    bind('clock').textContent = clock(now);
+    const who = firstName();
+    bind('greeting').textContent = who ? `${greet(now.getHours())}, ${who}` : greet(now.getHours());
+    renderWeather();
+    renderRoomGlance();
+    // daylight
+    const pct = daylightPct(info), t = pct / 100, [kx, ky] = arcAt(t);
+    bind('lightArc').style.strokeDasharray = `${pct} 200`;   // the gap is longer than the path: no dot at its far end at 0 %
+    bind('lightKnob').setAttribute('cx', kx.toFixed(1)); bind('lightKnob').setAttribute('cy', ky.toFixed(1));
+    bind('lightPct').innerHTML = `${pct}<small>%</small>`;
+    const sky = bind('sky');
+    sky.dataset.phase = info.phase;
+    sky.textContent = info.preview ? `Preview · ${info.label}` : pct < 1 ? info.label : LIGHT_WORD(pct);
+    bind('lightGlance').setAttribute('aria-label', `Daylight outside ${pct} %, ${info.label}${info.preview ? ' (preview time)' : ''}`);
+    bind('lightGlance').title = `Daylight outside: ${pct} % of full sun · ${info.label}`;
+  }
+
+  function renderWeather() {
+    const el = bind('weather'), st = Weather.state(), w = Weather.current(), c = Weather.city();
+    el.dataset.state = st;
+    if (st === 'none') {
+      el.innerHTML = `${Weather.icon('partly', true)}<span class="g-wx-text"><span class="g-wx-add">Add your city</span><span class="g-label">for the weather</span></span>`;
+      el.setAttribute('aria-label', 'Add your city for the weather outside');
+      return;
+    }
+    if (!w) {
+      el.innerHTML = `${Weather.icon('cloudy', true)}<span class="g-wx-text"><span class="g-wx-temp">–</span><span class="g-label">${st === 'error' ? 'No internet' : 'Asking…'}</span></span>`;
+      el.setAttribute('aria-label', `Weather in ${c.name}: ${st === 'error' ? 'no answer, the phone may have no internet' : 'loading'}`);
+      return;
+    }
+    const d = Weather.describe(w.code), old = st === 'stale' ? ` · ${clock(w.at)}` : '';
+    el.innerHTML = `${Weather.icon(d.kind, w.isDay)}<span class="g-wx-text"><span class="g-wx-temp num">${Math.round(w.temp)}<small>°C</small></span><span class="g-label">${esc(d.word)}<span class="on-wide"> · ${esc(c.name)}${old}</span></span></span>`;
+    el.setAttribute('aria-label', `Outside in ${c.name}: ${Math.round(w.temp)} °C, ${d.word}${old ? `, as of ${clock(w.at)}` : ''}. Change the city`);
+  }
+
+  function renderRoomGlance() {
+    const el = bind('roomGlance');
+    el.hidden = !hasSensor();
+    if (el.hidden) return;
+    const s = S().sensors, c = comfortOf(), temp = s.temperature_c;
+    // the dial runs 10…35 °C over three quarters of a turn; inside the comfort band it is teal
+    const t = Math.min(1, Math.max(0, (temp - 10) / 25));
+    const tone = temp < c.min_c ? 'cool' : temp > c.max_c ? 'warm' : 'ok';
+    const a = (0.75 + 1.5 * t) * Math.PI, kx = 22 + 16 * Math.cos(a), ky = 22 + 16 * Math.sin(a);
+    const word = !s.ok ? 'Sensor not answering' : tone === 'cool' ? 'Cool' : tone === 'warm' ? 'Warm' : 'Comfortable';
+    el.dataset.tone = tone;
+    el.innerHTML = `<svg class="g-dial" viewBox="0 0 44 44" aria-hidden="true">
+        <path class="g-dial-track" d="M10.7 33.3A16 16 0 1 1 33.3 33.3"/>
+        <path class="g-dial-fill" d="M10.7 33.3A16 16 0 1 1 33.3 33.3" pathLength="100" style="stroke-dasharray:${(t * 100).toFixed(1)} 200"/>
+        <circle class="g-arc-knob" r="3.2" cx="${kx.toFixed(1)}" cy="${ky.toFixed(1)}"/>
+      </svg>
+      <div class="g-text">
+        <span class="g-value num">${temp.toFixed(1)}<small>°C</small></span>
+        <span class="g-label"><span class="on-wide">Living room · ${Math.round(s.humidity_pct)} % humidity</span><span class="on-phone">Living room</span></span>
+      </div>`;
+    el.title = `Living room: ${temp.toFixed(1)} °C, ${Math.round(s.humidity_pct)} % humidity. ${word} (comfort ${c.min_c}–${c.max_c} °C).`;
+    el.setAttribute('aria-label', `Living room ${temp.toFixed(1)} °C, ${Math.round(s.humidity_pct)} % humidity, ${word}`);
+  }
+
+  // the weather's city: a small form that pops out of the weather tile
+  {
+    const form = bind('weatherForm'), input = bind('weatherCity'), status = bind('weatherStatus'), forget = bind('weatherForget');
+    form.addEventListener('toggle', (e) => {
+      if (e.newState !== 'open') return;
+      // under the weather tile, kept on screen
+      const b = bind('weather').getBoundingClientRect(), w = form.offsetWidth;
+      form.style.top = `${Math.round(b.bottom + 10)}px`;
+      form.style.left = `${Math.round(Math.max(16, Math.min(innerWidth - w - 16, b.left + b.width / 2 - w / 2)))}px`;
+      const c = Weather.city();
+      input.value = c ? c.name : '';
+      status.textContent = c ? `Showing ${c.name}${c.country ? `, ${c.country}` : ''}.` : '';
+      status.className = 'g-pop-status';
+      forget.hidden = !c;
+      input.focus(); input.select();
+    });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = input.value.trim();
+      if (!name) { status.textContent = 'Type a city or town.'; status.className = 'g-pop-status err'; return; }
+      status.textContent = 'Looking…'; status.className = 'g-pop-status';
+      try {
+        const c = await Weather.setCity(name);
+        if (!c) { status.textContent = `No place called “${name}”. Check the spelling, or try a bigger town nearby.`; status.className = 'g-pop-status err'; return; }
+        form.hidePopover();
+      } catch {
+        status.textContent = 'No answer from Open-Meteo. The phone needs internet for the weather; try again on mobile data.';
+        status.className = 'g-pop-status err';
+      }
+    });
+    forget.addEventListener('click', () => { Weather.forget(); form.hidePopover(); });
+    Weather.onChange(renderTop);
+  }
+
+  // ---- time of day: the room's light and the glow behind it
+  const mixHex = (a, b, t) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('');
+  function renderSky() {
+    const info = Daylight.at(Daylight.now());
+    Scene.setDaylight(info);
+    House.setDaylight(info);
+    const frame = document.querySelector('.panel-frame');
+    const warm = info.golden * info.day;
+    frame.style.setProperty('--glow-a', mixHex(mixHex('#5a2c17', '#6d4428', info.day), '#86401b', warm));
+    frame.style.setProperty('--glow-b', mixHex(mixHex('#2f1a12', '#3a2619', info.day), '#40210f', warm));
+    // the glass tiles get smokier as the room behind them brightens, so their text keeps its contrast
+    document.documentElement.style.setProperty('--day', info.day.toFixed(3));
+    PanelSky.set(info);
+  }
+
+  function renderRoom() {
+    const n = S()?.node;
+    bind('roomName').textContent = n ? roomName() : 'Your room';
+    bind('roomSub').textContent = n ? `${nodeHost()} · up ${uptime(n.uptime_s)}` : nodeHost() || 'No node address yet';
+  }
+
+  // ---- the frosted readout: one line on the room, its readings, and the one thing to do
+  function renderReadout() {
+    const h = bind('headline'), rows = bind('readings'), f = bind('finding'), btn = bind('findingAction');
     btn.hidden = true;
-    bind('nodeName').textContent = S() ? `${roomName()} node` : 'Your node';
-
+    rows.innerHTML = '';
     if (app.conn === 'unset') {
       h.textContent = 'Tell the app where your node is.';
       f.textContent = 'Add its IP address or hostname under Connection.';
@@ -251,85 +585,193 @@
       f.textContent = connNote || (app.conn === 'offline' ? `Tried ${nodeHost()}. Retrying on its own.` : `Looking for ${nodeHost()}.`);
       return;
     }
+    if (roomId !== 'living') readoutForRoom(h, rows, f, btn);
+    else if (hasSensor()) readoutForSensor(h, rows, f, btn); else readoutForOutputs(h, rows, f, btn);
+    if (app.conn !== 'live') f.innerHTML += ` <span class="warn">Offline since ${clock(app.offlineSince || new Date())}; showing the last state.</span>`;
+  }
+
+  const reading = ({ ic, name, sub, value, bar, tone, warn }) => `
+    <div class="reading ${tone || ''}">
+      ${icon(ic)}
+      <span class="r-name">${esc(name)}</span>
+      <span class="r-value num">${value}</span>
+      <span class="r-sub${warn ? ' warn' : ''}">${esc(sub)}</span>
+      ${bar || ''}
+    </div>`;
+
+  function readoutForSensor(h, rows, f, btn) {
     const s = S().sensors, c = comfortOf();
     const fan = S().outputs.find((o) => o.id === 'fan');
     if (!s?.ok) {
-      h.textContent = `${roomName()}: the sensor isn't answering.`;
+      h.textContent = 'The sensor isn’t answering.';
       f.textContent = 'Check the sensor wiring. Controls still work.';
       return;
     }
-    const t = s.temperature_c;
-    if (t > c.max_c) {
-      h.textContent = `${roomName()} is ${nf1.format(t)}${NB}°C, a little warm.`;
-      f.innerHTML = `<span class="warn">${nf1.format(t - c.max_c)} °C above your ${nf0.format(c.max_c)} °C limit.</span>`;
+    const t = s.temperature_c, hu = s.humidity_pct;
+    // the bars run 10–35 °C and 0–100 %, 12 dots each
+    const tDots = Math.round(Math.min(1, Math.max(0, (t - 10) / 25)) * 12), hDots = Math.round(Math.min(1, hu / 100) * 12);
+    const hot = t > c.max_c, cold = t < c.min_c, damp = hu > 60, dry = hu < 30;
+    rows.innerHTML = reading({ ic: 'temp', name: 'Temperature', sub: hot || cold ? `Outside ${nf0.format(c.min_c)}–${nf0.format(c.max_c)} °C` : `Comfortable: ${nf0.format(c.min_c)}–${nf0.format(c.max_c)} °C`, warn: hot || cold, value: unit(nf1.format(t), '°C'), bar: dots(12, tDots, 'warm'), tone: 'r-warm' })
+      + reading({ ic: 'drop', name: 'Humidity', sub: damp ? 'Damp: over 60 %' : dry ? 'Dry: under 30 %' : 'Healthy: 30–60 %', warn: damp || dry, value: unit(nf1.format(hu), '%'), bar: dots(12, hDots), tone: 'r-teal' });
+    if (hot) {
+      h.textContent = 'A little warm in here.';
+      f.innerHTML = `<span class="warn">${nf1.format(t - c.max_c)}${NB}°C above your ${nf0.format(c.max_c)}${NB}°C limit.</span>`;
       if (fan && !fan.on) { Object.assign(btn, { hidden: false, textContent: 'Switch the fan on' }); btn.onclick = () => setOutput('fan', { on: true }); }
       else if (fan) f.innerHTML += ' The fan is already on.';
-    } else if (t < c.min_c) {
-      h.textContent = `${roomName()} is ${nf1.format(t)}${NB}°C, a little cool.`;
-      f.innerHTML = `<span class="warn">${nf1.format(c.min_c - t)} °C below your ${nf0.format(c.min_c)} °C floor.</span>`;
+    } else if (cold) {
+      h.textContent = 'A little cool in here.';
+      f.innerHTML = `<span class="warn">${nf1.format(c.min_c - t)}${NB}°C below your ${nf0.format(c.min_c)}${NB}°C floor.</span>`;
       if (fan && fan.on) { Object.assign(btn, { hidden: false, textContent: 'Switch the fan off' }); btn.onclick = () => setOutput('fan', { on: false }); }
     } else {
-      h.textContent = `${roomName()} is ${nf1.format(t)}${NB}°C and comfortable.`;
-      f.textContent = `Inside your ${nf0.format(c.min_c)}–${nf0.format(c.max_c)} °C band.`;
+      h.textContent = 'The room is comfortable.';
+      f.textContent = `Inside your ${nf0.format(c.min_c)}–${nf0.format(c.max_c)}${NB}°C band.`;
     }
-    if (app.conn !== 'live') f.innerHTML += ` <span class="warn">Offline since ${clock(app.offlineSince || new Date())}; showing the last reading.</span>`;
   }
 
-  function renderReadings() {
-    if (!S()) return;
-    const s = S().sensors, c = comfortOf();
-    const ok = s?.ok;
-    bind('temp').innerHTML = ok ? `${nf1.format(s.temperature_c)}<small>°C</small>` : '<span class="meta">—</span>';
-    const tc = bind('tempCaption');
-    tc.textContent = `Comfort ${nf0.format(c.min_c)}–${nf0.format(c.max_c)} °C`;
-    tc.classList.toggle('warn', ok && (s.temperature_c > c.max_c || s.temperature_c < c.min_c));
-    bind('hum').innerHTML = ok ? `${nf1.format(s.humidity_pct)}<small>%</small>` : '<span class="meta">—</span>';
-    const hc = bind('humCaption');
-    const h = s?.humidity_pct;
-    hc.textContent = !ok ? 'Sensor not answering' : h > 60 ? 'Damp: over 60 %' : h < 30 ? 'Dry: under 30 %' : 'In the healthy 30–60 % range';
-    hc.classList.toggle('warn', ok && (h > 60 || h < 30));
-    renderFacts();
-    renderHeadline();
+  // no sensor: the room is its outputs; with voice, how to say it
+  function readoutForOutputs(h, rows, f, btn) {
+    const outs = roomOutputs('living'), on = outs.filter((o) => o.on), v = voiceOf();
+    const parts = [];
+    if (v) {
+      const status = !v.ready ? 'Not running' : v.listening ? 'Listening' : 'Waiting';
+      parts.push(reading({ ic: 'mic', name: 'Voice', value: esc(status), tone: v.listening ? 'r-teal' : '', warn: !v.ready,
+        sub: !v.ready ? 'Speech model not found on the board' : `${nf0.format(v.heard || 0)} ${v.heard === 1 ? 'command' : 'commands'} heard since start-up` }));
+    }
+    if (outs.length === 1) {
+      const o = outs[0];
+      parts.push(reading({ ic: glyphOf(o), name: o.name, value: o.on ? 'On' : 'Off', tone: o.on ? 'r-warm' : '', sub: provenance(o) }));
+      h.textContent = `The ${o.name.toLowerCase()} is ${o.on ? 'on' : 'off'}.`;
+      const p = v?.ready && (v.phrases || []).find((x) => x.does === (o.on ? 'off' : 'on'));
+      f.textContent = p ? `Say ${quote(v.wake_word)}, then ${quote(p.phrase)}, or:` : 'Switch it from here:';
+      Object.assign(btn, { hidden: false, textContent: o.on ? 'Switch it off' : 'Switch it on' });
+      btn.onclick = () => setOutput(o.id, { on: !o.on });
+    } else {
+      h.textContent = on.length ? `${on.length} of ${outs.length} switched on.` : 'Everything is off.';
+      f.textContent = on.length ? `On: ${on.map((o) => o.name).join(', ')}.` : 'Switch something on from the list.';
+    }
+    rows.innerHTML = parts.join('');
   }
 
-  function renderSummary() {
-    if (!S()) return;
-    const outs = S().outputs, on = outs.filter((o) => o.on);
-    bind('onCount').innerHTML = `${on.length}<small>of ${outs.length}</small>`;
-    bind('onNames').textContent = on.length ? on.map((o) => o.name).join(', ') : 'Everything is off';
-    bind('outputCount').textContent = `${outs.length} outputs`;
+  // any room but the living room: what's on, and the one thing to do about it
+  function readoutForRoom(h, rows, f, btn) {
+    const r = ROOMS[roomId], outs = roomOutputs(roomId), on = outs.filter((o) => o.on);
+    const names = (list) => list.length === 1 ? list[0].name : `${list.slice(0, -1).map((o) => o.name).join(', ')} and ${list[list.length - 1].name}`;
+    if (!outs.length) {
+      h.textContent = `Nothing in ${inRoom(roomId)} is connected yet.`;
+      if (canAdd()) {
+        f.textContent = 'Add an appliance, then place it in the room.';
+        Object.assign(btn, { hidden: false, textContent: 'Add an appliance' });
+        btn.onclick = () => openAddForm();
+      } else f.textContent = `Give an output the room "${roomId}" in the node’s config.h, and it appears here.`;
+      return;
+    }
+    const door = outs.find((o) => o.id === 'garage_door');
+    if (door?.on) {
+      h.textContent = 'The garage door is open.';
+      f.textContent = provenance(door) + '.';
+      Object.assign(btn, { hidden: false, textContent: 'Close the garage door' });
+      btn.onclick = () => setOutput('garage_door', { on: false });
+      return;
+    }
+    if (!on.length) {
+      h.textContent = `Everything’s off in ${inRoom(roomId)}.`;
+      f.textContent = `${outs.length} ${outs.length === 1 ? 'appliance' : 'appliances'}: switch one from the room, or below.`;
+      return;
+    }
+    h.textContent = `${names(on)} ${on.length === 1 ? 'is' : 'are'} on.`;
+    f.textContent = `${on.length} of ${outs.length} on in ${inRoom(roomId)}.`;
+    Object.assign(btn, { hidden: false, textContent: on.length === 1 ? `Switch the ${on[0].name.toLowerCase()} off` : 'Switch them all off' });
+    btn.onclick = () => on.forEach((o) => setOutput(o.id, { on: false }));
   }
 
-  // the controls are built once per set of outputs and then updated in place, so a slider being dragged is never replaced
-  let builtFor = '';
+  // ---- the room drawing, and the whole house
+  let sceneMounted = false;
+  function renderScene() {
+    if (!sceneMounted) {
+      Scene.mount(bind('scene'), { onToggle: (id) => { const o = S()?.outputs.find((x) => x.id === id); if (o) setOutput(id, { on: !o.on }); } });
+      House.mount(bind('house'), { onRoom: (id) => { location.hash = `#/room/${id}`; } });
+      sceneMounted = true;
+      Scene.show(roomId);
+      if (view?.name === 'overview') House.reset();
+    }
+    Scene.update(S()?.outputs || []);
+    House.update(S()?.outputs || []);
+  }
+
+  // ---- device cards, built once per set of outputs and updated in place (a level being dragged is never replaced)
+  const built = new WeakMap();      // list → the outputs its cards were built for
   function renderControls() {
     if (!S()) return;
-    const list = bind('controls'), outs = S().outputs;
-    const key = outs.map((o) => `${o.id}:${o.kind}`).join('|');
-    if (key !== builtFor) {
-      builtFor = key;
-      list.innerHTML = outs.map((o) => `
-        <li class="control-row${o.kind === 'dimmer' ? ' has-dimmer' : ''}" data-id="${esc(o.id)}">
+    const outs = S().outputs;
+    // the panel: every output, under its room's name
+    const byRoom = ORDER.map((id) => [id, outs.filter((o) => roomOf(o) === id)]).filter(([, l]) => l.length);
+    fillDevices(bind('controls'), byRoom.flatMap(([, l]) => l), byRoom.length > 1 ? byRoom.map(([id, l]) => [ROOMS[id].name, l[0].id]) : []);
+    bind('outputCount').textContent = `${outs.filter((o) => o.on).length} of ${outs.length} on`;
+    renderRoomView();
+  }
+  // the room view: its tabs, and its appliances
+  // a room with a 3D model to look at gets a button that opens it, with its author's credit
+  const model3d = bind('model3d');
+  function syncModel3d() { bind('model3dBtn').hidden = !ROOMS[roomId]?.model3d; }
+  bind('model3dBtn').addEventListener('click', () => {
+    const m = ROOMS[roomId].model3d;
+    bind('model3dTitle').textContent = `${ROOMS[roomId].name} in 3D`;
+    bind('model3dFrame').innerHTML = `<iframe title="${esc(m.title)}" src="${esc(m.src)}" allow="autoplay; fullscreen; xr-spatial-tracking" allowfullscreen></iframe>`;
+    bind('model3dCredit').innerHTML = `<a href="${esc(m.url)}" target="_blank" rel="noopener nofollow">${esc(m.title)}</a> by <a href="${esc(m.authorUrl)}" target="_blank" rel="noopener nofollow">${esc(m.author)}</a> on Sketchfab. It needs an internet connection, and your switches light the drawing, not this model.`;
+    model3d.showModal();
+  });
+  bind('model3dClose').addEventListener('click', () => model3d.close());
+  model3d.addEventListener('click', (e) => { if (e.target === model3d) model3d.close(); });
+  model3d.addEventListener('close', () => { bind('model3dFrame').innerHTML = ''; bind('model3dBtn').focus(); });   // stops the viewer
+
+  function renderRoomView() {
+    syncModel3d();
+    const outs = S()?.outputs || [];
+    bind('roomTabs').innerHTML = ORDER.map((id) => {
+      const n = outs.filter((o) => roomOf(o) === id && o.on).length;
+      return `<a class="room-tab" href="#/room/${id}"${id === roomId ? ' aria-current="page"' : ''}>${esc(ROOMS[id].name)}${n ? `<span class="room-on" aria-label="${n} on">${n}</span>` : ''}</a>`;
+    }).join('');
+    bind('roomsLink').setAttribute('href', `#/room/${roomId}`);
+    const list = bind('roomDevices');
+    if (!S()) { list.innerHTML = ''; return; }
+    const mine = roomOutputs(roomId);
+    if (!mine.length && !canAdd()) { built.delete(list); list.innerHTML = `<li class="users-empty">No appliances in ${esc(inRoom(roomId))} yet.</li>`; return; }
+    fillDevices(list, mine, [], { room: true });
+  }
+  // groups: [heading, id of the first output under it]
+  // inRoom: the room view's row, where appliances added from the app can be removed and new ones added
+  function fillDevices(list, outs, groups, { room = false } = {}) {
+    const adding = room && canAdd();
+    const key = outs.map((o) => `${o.id}:${o.kind}:${o.added ? 1 : 0}`).join('|') + '#' + groups.map((g) => g[0]).join('|') + (adding ? '+' : '');
+    if (built.get(list) !== key) {
+      built.set(list, key);
+      const head = new Map(groups.map(([name, first]) => [first, name]));
+      list.innerHTML = outs.map((o) => `${head.has(o.id) ? `<li class="dev-group">${esc(head.get(o.id))}</li>` : ''}
+        <li class="device" data-id="${esc(o.id)}" data-kind="${esc(o.id === 'fan' || /_ac$/.test(o.id) || o.fixture?.type === 'fan' ? 'fan' : o.kind)}">
+          <span class="dev-glyph">${icon(glyphOf(o))}</span>
           <div>
-            <div class="name">${esc(o.name)}</div>
-            <div class="sub">${o.kind === 'dimmer' ? 'PWM dimmer' : 'Relay'} on GPIO ${esc(o.pin)}</div>
+            <div class="dev-name">${esc(o.name)}</div>
+            <div class="dev-sub"></div>
+            ${room && o.added ? '<button class="a-remove" type="button" data-remove>Remove</button>' : ''}
           </div>
-          <div class="act">
-            ${o.kind === 'dimmer' ? `<label class="dimmer">
-              <input class="range" type="range" min="0" max="100" step="1" aria-label="${esc(o.name)} brightness">
-              <output class="num"></output></label>` : ''}
-            <span class="state-word"></span>
-            <input class="switch" type="checkbox" role="switch" aria-label="${esc(o.name)}">
-          </div>
-        </li>`).join('');
-      list.querySelectorAll('.control-row').forEach((row) => {
+          <input class="switch" type="checkbox" role="switch" aria-label="${esc(o.name)}${roomOf(o) !== 'living' ? `, ${esc(ROOMS[roomOf(o)].name)}` : ''}">
+          ${o.kind === 'dimmer' ? `
+          <div class="level">
+            <div class="level-track">
+              <input type="range" min="0" max="100" step="5" aria-label="${esc(o.name)} brightness">
+              ${dots(24, 0, 'warm')}
+            </div>
+            <output class="num"></output>
+          </div>` : ''}
+        </li>`).join('') + (adding ? `<li class="add-tile"><button class="add-btn" type="button" data-add>${icon('plus')}<span>Add an appliance</span></button></li>` : '');
+      list.querySelectorAll('.device').forEach((row) => {
         const id = row.dataset.id;
         row.querySelector('.switch').addEventListener('change', (e) => setOutput(id, { on: e.target.checked }));
-        const r = row.querySelector('.range');
+        const r = row.querySelector('.level input');
         if (r) {
           let last = 0;
           r.addEventListener('input', () => {
-            row.querySelector('output').textContent = `${r.value} %`;
+            paintLevel(row, Number(r.value));
             const now = performance.now();
             if (now - last > 150) { last = now; setOutput(id, { level: Number(r.value) }); } // live while dragging, ~7 per second
           });
@@ -344,55 +786,56 @@
       const sw = row.querySelector('.switch');
       sw.checked = !!o.on;
       sw.disabled = app.conn === 'unset';
-      row.querySelector('.state-word').textContent = isPending(o.id) ? '…' : o.on ? 'On' : 'Off';
-      const r = row.querySelector('.range');
-      if (r && document.activeElement !== r) { r.value = o.level ?? 0; row.querySelector('output').textContent = `${o.level ?? 0} %`; }
-      const sub = row.querySelector('.sub');
+      const r = row.querySelector('.level input');
+      if (r && document.activeElement !== r) { r.value = o.level ?? 0; paintLevel(row, o.level ?? 0); }
+      const sub = row.querySelector('.dev-sub');
       const err = app.rowError.get(o.id);
       sub.classList.toggle('err', !!err);
-      sub.textContent = err || `${o.kind === 'dimmer' ? 'PWM dimmer' : 'Relay'} on GPIO ${o.pin}`;
+      const hw = o.pin == null ? 'Not wired yet: switches in the app only' : `${o.kind === 'dimmer' ? 'Dimmer' : 'Relay'}, GPIO ${o.pin}`;
+      sub.textContent = err || (isPending(o.id) ? 'Sending…' : o.added && o.by === 'app' && !o.on && Date.now() - (o.changedAt || 0) < 60000 ? `Added by ${o.added_by || 'someone'} · ${hw}` : o.by && o.by !== 'boot' ? `${provenance(o)}` : hw);
     }
+  }
+  function paintLevel(row, level) {
+    const lit = Math.round((level / 100) * 24);
+    row.querySelectorAll('.level .dots i').forEach((d, i) => d.classList.toggle('on', i < lit));
+    row.querySelector('.level output').textContent = `${level} %`;
   }
 
   function renderFacts() {
     const n = S()?.node;
-    const up = n ? uptime(n.uptime_s) : '—';
     const rows = [
       ['Address', nodeHost() || '—'],
       ['Firmware', n?.fw || '—'],
-      ['Up for', up],
-      ['Wi-Fi signal', n?.rssi != null ? `${signed(n.rssi)} dBm` : '—'],
-      ['Sensor', n?.sensor === 'simulated' ? 'Simulated' : n?.sensor ? n.sensor.toUpperCase() : '—'],
+      ['Wi-Fi signal', n?.rssi != null ? `${signed(n.rssi)} dBm` : n ? 'Own access point' : '—'],
+      n?.board ? ['Board', n.board] : ['Sensor', n?.sensor === 'simulated' ? 'Simulated' : n?.sensor === 'none' ? 'None' : n?.sensor ? n.sensor.toUpperCase() : '—'],
     ];
     bind('facts').innerHTML = rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
   }
   function uptime(s) {
+    s = s || 0;
     const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
     return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
   }
 
+  // ---- connection: the pill at the top (press it to reconnect)
   function renderLink() {
     const live = app.conn === 'live';
-    bind('rtt').innerHTML = live && app.rtt != null ? `${nf0.format(app.rtt)}<small>ms</small>` : '<span class="meta">—</span>';
-    const cap = bind('linkCaption');
-    cap.textContent = live ? `Live over ${app.via}` : app.conn === 'unset' ? 'No address set' : app.conn === 'connecting' ? 'Connecting…' : `Offline since ${clock(app.offlineSince || new Date())}`;
-    cap.classList.toggle('warn', app.conn === 'offline');
-    const sl = bind('sidebarLink');
-    sl.dataset.conn = app.conn;
-    sl.textContent = live ? `Live · ${nodeHost()}` : app.conn === 'unset' ? 'No node address' : app.conn === 'connecting' ? 'Connecting…' : 'Offline, retrying';
+    bind('pill').dataset.conn = app.conn;
+    bind('pillLink').textContent = live ? (app.rtt != null ? `Live · ${nf0.format(app.rtt)} ms` : 'Live') : app.conn === 'unset' ? 'No address' : app.conn === 'connecting' ? 'Connecting…' : 'Offline';
+    bind('pillLink').setAttribute('aria-label', live ? `Connected to ${nodeHost()}. Press to reconnect.` : 'Reconnect to the node');
   }
 
   // the chart is drawn into a fresh child each time, so the old one's resize watcher has nothing to draw into
   function renderChart() {
     const host = bind('chart'), meta = bind('chartMeta');
     const h = app.history;
-    if (!h || h.samples.length < 2) { meta.textContent = '—'; return; }
+    if (!hasSensor() || !h || h.samples.length < 2 || widgetEl('climate').hidden) return;
     const n = h.samples.length, end = h.endedAt || new Date();
     const labels = h.samples.map((_, i) => clock(new Date(end - (n - 1 - i) * h.interval_s * 1000)));
     const temps = h.samples.map((s) => s[0]);
     const c = comfortOf();
     const lo = Math.floor(Math.min(...temps, c.max_c) - 1), hi = Math.ceil(Math.max(...temps, c.max_c) + 1);
-    meta.textContent = `A reading every ${h.interval_s} s`;
+    meta.textContent = `Every ${h.interval_s} s`;
     const el = document.createElement('div');
     el.className = 'chart';
     host.replaceWith(el);
@@ -405,11 +848,11 @@
       yTicks: ticksBetween(lo, hi),
       reference: { value: c.max_c, label: `Limit ${nf0.format(c.max_c)} °C` },
       endLabel: true,
-      xAt: quarterHours(labels, el.clientWidth < 420 ? 30 : 15),
-      height: 240,
+      xAt: quarterHours(labels, 30),
+      height: 150,
     });
   }
-  // the first sample of each quarter (or half) hour, so the axis keeps one step
+  // the first sample of each half hour, so the axis keeps one step
   function quarterHours(labels, every) {
     const out = [];
     let lastSlot = null;
@@ -426,42 +869,608 @@
     return out;
   }
 
-  function renderActivity() {
-    const ol = bind('activity');
-    const items = app.log.map((e) => `<li><span class="what${e.err ? ' err' : ''}">${esc(e.what)}</span><time datetime="${e.at.toISOString()}">${clockS(e.at)}</time><span class="how">${esc(e.how || '')}</span></li>`);
-    if (app.log.length < 4) items.push('<li class="fill"><div class="empty">Switch something: the node confirms each command here, with its round trip.</div></li>');
-    ol.innerHTML = items.join('');
+  // ---- the voice panel: is it listening, what it last heard, and every phrase the board understands
+  const DOES = { on: 'Switch on', off: 'Switch off', toggle: 'Toggle' };
+  function renderVoice() {
+    const v = voiceOf();
+    if (!v) return;
+    const status = bind('voiceStatus');
+    status.dataset.state = !v.ready ? 'error' : v.listening ? 'listening' : 'waiting';
+    status.textContent = !v.ready ? 'The speech engine is not running.' : v.listening ? 'Listening for a command…' : `Waiting for ${quote(v.wake_word)}`;
+    bind('voiceLast').textContent = !v.ready ? 'Flash srmodels.bin to 0x310000, then restart the board.'
+      : v.last ? `Last heard ${quote(v.last.phrase)} at ${clock(v.last.at || new Date())}.` : 'Nothing heard since start-up.';
+    const groups = {};
+    for (const p of v.phrases || []) (groups[p.does] ||= []).push(p.phrase);
+    bind('phrases').innerHTML = Object.entries(groups).map(([does, list]) => `
+      <div class="phrase-group">
+        <h3>${esc(DOES[does] || does)}</h3>
+        <ul>${list.map((p) => `<li>${esc(quote(p))}</li>`).join('')}</ul>
+      </div>`).join('');
+  }
+
+  // ---- something failed: a short message at the bottom, gone after a few seconds
+  let toastTimer = 0;
+  function showToast(what, how) {
+    const t = bind('toast');
+    t.innerHTML = `<b>${esc(what)}</b>${how ? `<span>${esc(how)}</span>` : ''}`;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
+  }
+
+  // ---- one card per person logged in: who they are, and what they switched from their app
+  // (the node keeps each person's last activations, so a phone that connects later sees them too;
+  // changes by voice, the button or an automation belong to nobody and aren't on a card)
+  function actionText(a) {
+    if (a.kind === 'output') {
+      const o = S()?.outputs.find((x) => x.id === a.output);
+      const where = o && roomOf(o) !== 'living' ? ` · ${ROOMS[roomOf(o)].name}` : '';
+      const name = o?.name || a.output;
+      return (a.level != null && a.on ? `${name} to ${nf0.format(a.level)}${NB}%` : `${name} ${o ? stateWord(o, a.on) : a.on ? 'on' : 'off'}`) + where;
+    }
+    if (a.kind === 'appliance') return `${a.op === 'add' ? 'Added' : 'Removed'} ${quote(a.name || 'an appliance')}`;
+    const q = quote(a.name || 'an automation');
+    return a.op === 'add' ? `Added ${q}` : a.op === 'remove' ? `Removed ${q}` : `${a.enabled ? 'Resumed' : 'Paused'} ${q}`;
+  }
+  const actionIcon = (a) => {
+    if (a.kind === 'automation') return icon('auto');
+    if (a.kind === 'appliance') return icon('plus');
+    const o = S()?.outputs.find((x) => x.id === a.output);
+    return icon(o ? glyphOf(o) : GLYPH_FOR[a.output] || 'phone');
+  };
+  function renderUsers() {
+    const list = bind('users');
+    if (!S()) { list.innerHTML = `<li class="users-empty">${app.conn === 'offline' ? 'Not connected to the node.' : 'Waiting for the node.'}</li>`; return; }
+    const online = (S().people || []).filter((p) => p.online)
+      .sort((a, b) => (b.id === app.you) - (a.id === app.you) || a.sinceAt - b.sinceAt);
+    list.dataset.count = online.length;
+    if (!online.length) { list.innerHTML = '<li class="users-empty">Nobody is logged in.</li>'; return; }
+    list.innerHTML = online.map((p) => {
+      const you = p.id === app.you, acts = (p.actions || []).slice(0, 3), n = p.action_count || 0;
+      const name = p.name || (you ? 'You' : 'Unnamed');
+      return `<li class="user-card tile" data-id="${esc(p.id)}">
+        <header class="u-head">
+          <span class="avatar" data-online="true">${p.name ? esc(p.name[0]) : icon('person')}</span>
+          <div class="u-who">
+            <div class="u-name"><span>${esc(name)}</span>${you ? '<span class="badge">You</span>' : ''}</div>
+            <div class="u-sub">${esc(p.device)}</div>
+            <div class="u-sub">Logged in ${esc(clock(p.sinceAt))}</div>
+          </div>
+          <div class="u-count"><b class="num">${nf0.format(n)}</b><span>${n === 1 ? 'activation' : 'activations'}</span></div>
+        </header>
+        ${acts.length ? `<ol class="u-acts">${acts.map((a) => `
+          <li data-kind="${esc(a.kind)}"><span class="u-ico" aria-hidden="true">${actionIcon(a)}</span><span class="u-what">${esc(actionText(a))}</span><time datetime="${a.at.toISOString()}">${clock(a.at)}</time></li>`).join('')}</ol>`
+          : `<p class="u-none">${you && !p.name ? 'Nothing switched yet. Add your name in the room panel.' : 'Nothing switched yet.'}</p>`}
+      </li>`;
+    }).join('');
   }
 
   function renderHow() {
     const host = nodeHost() || '<node>';
-    bind('how').innerHTML = [
-      ['Live updates', `WebSocket at ws://${host}/ws. The node pushes readings every 2 s and every change the moment it happens.`],
+    const rows = [
+      ['Live updates', `WebSocket at ws://${host}/ws. The node pushes every change the moment it happens, whoever made it.`],
       ['Commands', 'Sent over the WebSocket and confirmed by the node; over HTTP POST when the socket is down.'],
-      ['History', `GET http://${host}/api/history, the last hour kept in the node's memory.`],
-      ['Finding the node', 'Its hostname (homenode.local) or the IP your router gave it. Reserve that IP in the router so it never changes.'],
-    ].map(([b, p]) => `<li><b>${esc(b)}</b><p>${esc(p)}</p></li>`).join('');
+    ];
+    if (hasSensor()) rows.push(['History', `GET http://${host}/api/history, the last hour kept in the node's memory.`]);
+    if (voiceOf()) rows.push(['Voice', 'Recognised on the chip itself (ESP-SR); the app only hears about it afterwards, so voice works with the phone off.']);
+    rows.push(['Finding the node', 'Its hostname (.local) or the IP your router gave it. Reserve that IP in the router so it never changes.']);
+    bind('how').innerHTML = rows.map(([b, p]) => `<li><b>${esc(b)}</b><p>${esc(p)}</p></li>`).join('');
   }
 
-  // ------------------------------------------------------------------ routes and shell
-  const views = { overview: 'Overview', connection: 'Connection' };
-  function route() {
-    const name = location.hash === '#/connection' ? 'connection' : 'overview';
-    document.querySelectorAll('[data-view]').forEach((v) => (v.hidden = v.dataset.view !== name));
-    document.querySelectorAll('[data-route]').forEach((a) => (a.dataset.route === name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
-    bind('screenName').textContent = views[name];
-    document.title = `${views[name]} · HomeNode`;
-    closeMenu();
-    if (name === 'overview') requestAnimationFrame(renderChart);
+  // ------------------------------------------------------------------ the room panel
+  // Glass, off to the right. It opens when the pointer reaches the right edge (and closes when it leaves),
+  // on a swipe in from the right edge, or from the tab; it can be pinned open. Which widgets it shows, and
+  // in which order, is chosen in "Customise" and kept on this phone.
+  const WIDGETS = { climate: 'Temperature', people: "Who's here", automations: 'Automations', devices: 'Devices', voice: 'Voice', node: 'Node' };
+  const WIDGET_NOTE = { climate: 'Temperature, humidity, the last hour', people: 'Who has the app open', automations: 'What runs on its own, and who set it up', devices: 'Switches and dimmers', voice: 'What the board listens for', node: 'Address, firmware, signal' };
+  const PANEL_KEY = 'homenode.panel';
+  const panelDefaults = () => ({ order: Object.keys(WIDGETS), hidden: ['node'], pinned: false });
+  function loadPrefs() {
+    try {
+      const p = JSON.parse(localStorage.getItem(PANEL_KEY) || 'null');
+      if (p && Array.isArray(p.order)) {
+        const order = p.order.filter((id) => WIDGETS[id]);
+        for (const id of Object.keys(WIDGETS)) if (!order.includes(id)) order.push(id);
+        return { order, hidden: (p.hidden || []).filter((id) => WIDGETS[id]), pinned: !!p.pinned };
+      }
+    } catch { /* fall back to the defaults */ }
+    return panelDefaults();
   }
-  const sidebar = $('#sidebar'), toggle = $('.menu-toggle');
-  function closeMenu() { sidebar.classList.remove('open'); toggle.setAttribute('aria-expanded', 'false'); }
-  toggle.addEventListener('click', () => { sidebar.classList.add('open'); toggle.setAttribute('aria-expanded', 'true'); $('.nav-item', sidebar).focus(); });
-  $('.close-menu').addEventListener('click', () => { closeMenu(); toggle.focus(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sidebar.classList.contains('open')) { closeMenu(); toggle.focus(); } });
+  let prefs = loadPrefs();
+  const savePrefs = () => { try { localStorage.setItem(PANEL_KEY, JSON.stringify(prefs)); } catch { /* kept for this visit only */ } };
+  const available = (id) => id !== 'voice' || !!voiceOf();
+  const widgetEl = (id) => document.querySelector(`[data-widget="${id}"]`);
+
+  let panelKey = '';
+  function applyPanel(force = false) {
+    const key = JSON.stringify([prefs.order, prefs.hidden, !!voiceOf()]);
+    if (key === panelKey && !force) return;
+    panelKey = key;
+    const body = bind('widgets');
+    for (const id of prefs.order) {
+      const el = widgetEl(id);
+      if (body.lastElementChild !== el) body.appendChild(el);
+      el.hidden = prefs.hidden.includes(id) || !available(id);
+    }
+    renderCustomise();
+  }
+
+  function renderCustomise() {
+    bind('custList').innerHTML = prefs.order.map((id, i) => {
+      const can = available(id), shown = can && !prefs.hidden.includes(id), name = esc(WIDGETS[id]);
+      return `<li data-id="${id}">
+        <div><div class="cust-name">${name}</div><div class="cust-sub">${esc(can ? WIDGET_NOTE[id] : 'Not on this node')}</div></div>
+        <button class="icon-btn" type="button" data-move="-1"${i === 0 ? ' disabled' : ''} aria-label="Move ${name} up">${icon('up')}</button>
+        <button class="icon-btn" type="button" data-move="1"${i === prefs.order.length - 1 ? ' disabled' : ''} aria-label="Move ${name} down">${icon('down')}</button>
+        <input class="switch" type="checkbox" role="switch"${shown ? ' checked' : ''}${can ? '' : ' disabled'} aria-label="Show ${name}">
+      </li>`;
+    }).join('');
+  }
+  bind('custList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-move]');
+    if (!b) return;
+    const id = b.closest('li').dataset.id, i = prefs.order.indexOf(id), j = i + Number(b.dataset.move);
+    if (j < 0 || j >= prefs.order.length) return;
+    [prefs.order[i], prefs.order[j]] = [prefs.order[j], prefs.order[i]];
+    savePrefs();
+    applyPanel(true);
+    const again = bind('custList').querySelector(`[data-id="${id}"] [data-move="${b.dataset.move}"]`);
+    (again && !again.disabled ? again : bind('custList').querySelector(`[data-id="${id}"] .switch`)).focus();
+  });
+  bind('custList').addEventListener('change', (e) => {
+    if (!e.target.matches('.switch')) return;
+    const id = e.target.closest('li').dataset.id;
+    prefs.hidden = prefs.hidden.filter((x) => x !== id);
+    if (!e.target.checked) prefs.hidden.push(id);
+    savePrefs();
+    applyPanel(true);
+    bind('custList').querySelector(`[data-id="${id}"] .switch`).focus();
+    if (id === 'climate') renderChart();
+  });
+  const setEditing = (on) => {
+    bind('customise').hidden = !on;
+    bind('panelEdit').setAttribute('aria-pressed', String(on));
+    if (on) bind('custList').querySelector('button:not(:disabled), input:not(:disabled)')?.focus();
+  };
+  bind('panelEdit').addEventListener('click', () => setEditing(bind('customise').hidden));
+  bind('customiseDone').addEventListener('click', () => { setEditing(false); bind('panelEdit').focus(); });
+  bind('customiseReset').addEventListener('click', () => { prefs = { ...panelDefaults(), pinned: prefs.pinned }; savePrefs(); applyPanel(true); renderChart(); });
+
+  // ---- opening and closing
+  const panel = bind('panel'), tab = bind('panelTab');
+  let panelOpen = false, openTimer = 0, closeTimer = 0;
+  const drop = bind('edgeDrop');
+  PanelSky.mount(bind('panelSky'));
+  let dropY = innerHeight / 2;                     // where the cursor met the edge: the tiles grow out of there
+  // the light bending at the glass edges works in Chromium only; elsewhere the tiles are plain frosted glass
+  if (navigator.userAgentData?.brands?.some((b) => /Chromium/.test(b.brand))) document.documentElement.classList.add('refract');
+
+  // each visible tile's order (for the stagger) and its offset from the drop (for where it grows out of)
+  function placeTiles() {
+    const body = bind('widgets');
+    const tiles = [...panel.querySelectorAll('.tile')].filter((t) => !t.hidden);
+    tiles.forEach((t, i) => {
+      const top = t.offsetTop - (body.contains(t) ? body.scrollTop : 0);
+      t.style.setProperty('--i', i);
+      t.style.setProperty('--dy', `${Math.round(dropY - (top + t.offsetHeight / 2))}px`);
+    });
+    panel.style.setProperty('--n', tiles.length);
+  }
+
+  function setPanel(open, focus = false) {
+    if (prefs.pinned) open = true;
+    if (document.body.classList.contains('auth-on')) open = false;     // not on the sign-in page
+    clearTimeout(openTimer); clearTimeout(closeTimer);
+    if (open === panelOpen) return;
+    panelOpen = open;
+    placeTiles();
+    if (open) {
+      drop.dataset.state = 'burst';                // the drop bursts as the tiles come out of it
+      setTimeout(() => { if (panelOpen) drop.dataset.state = ''; }, 450);
+    } else {
+      drop.dataset.state = '';
+    }
+    panel.style.setProperty('--drop-y', `${Math.round(dropY)}px`);   // the galaxy / trees open out of the drop too
+    panel.dataset.open = String(open);
+    panel.inert = !open;
+    PanelSky.active(open);
+    tab.setAttribute('aria-expanded', String(open));
+    document.body.classList.toggle('panel-open', open);
+    if (open) { renderChart(); if (focus) bind('panelClose').focus(); }
+    else if (panel.contains(document.activeElement)) tab.focus();
+  }
+  // don't morph away from someone typing, or from an open form
+  const busy = () => (panel.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]):not([type=range]), select'))
+    || !bind('autoForm').hidden || !bind('customise').hidden;
+  const closeSoon = () => { if (prefs.pinned) return; clearTimeout(closeTimer); closeTimer = setTimeout(() => { if (!busy()) setPanel(false); }, 650); };
+  function setPinned(on) {
+    prefs.pinned = on;
+    savePrefs();
+    bind('panelPin').setAttribute('aria-pressed', String(on));
+    bind('panelPin').title = on ? 'Let the panel go' : 'Keep the panel open';
+    document.body.classList.toggle('panel-pinned', on);
+    if (on) setPanel(true);
+  }
+
+  // ---- the cursor: near the right edge the drop swells at its height; touching the edge opens the tiles
+  const NEAR = 140;                                // px from the edge where the drop starts to show
+  const overview = () => document.body.dataset.view !== 'connection';
+  let moveFrame = 0, lastX = 0, lastY = 0;
+  document.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    lastX = e.clientX; lastY = e.clientY;
+    if (moveFrame) return;
+    moveFrame = requestAnimationFrame(() => {
+      moveFrame = 0;
+      if (!panelOpen && overview()) {
+        const p = Math.max(0, Math.min(1, 1 - (innerWidth - lastX) / NEAR));
+        dropY = Math.max(90, Math.min(innerHeight - 90, lastY));
+        drop.style.setProperty('--p', (p * p).toFixed(3));
+        drop.style.setProperty('--y', `${dropY}px`);
+      }
+      // light on the glass follows the cursor
+      const tile = panelOpen && document.elementFromPoint(lastX, lastY)?.closest('.panel .tile');
+      if (tile) {
+        const r = tile.getBoundingClientRect();
+        tile.style.setProperty('--mx', `${lastX - r.left}px`);
+        tile.style.setProperty('--my', `${lastY - r.top}px`);
+      }
+    });
+  });
+  const reach = () => { if (!overview()) return; clearTimeout(openTimer); openTimer = setTimeout(() => setPanel(true), 90); };
+  bind('edgeZone').addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') reach(); });
+  bind('edgeZone').addEventListener('pointerleave', () => clearTimeout(openTimer));
+  // a fast flick can leave the window across the right edge without touching the strip
+  document.documentElement.addEventListener('mouseleave', (e) => {
+    if (!panelOpen && e.clientX >= innerWidth - 40) { dropY = Math.max(90, Math.min(innerHeight - 90, e.clientY)); setPanel(true); }
+    else if (!panelOpen) drop.style.setProperty('--p', 0);
+  });
+  // touch screens show a small drop at the edge: tap it, or swipe in from the edge
+  drop.addEventListener('click', () => { dropY = drop.getBoundingClientRect().top + drop.offsetHeight / 2; setPanel(true); });
+
+  panel.addEventListener('pointerenter', () => clearTimeout(closeTimer));
+  panel.addEventListener('pointerleave', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    dropY = Math.max(90, Math.min(innerHeight - 90, e.clientY));   // they melt back towards where the cursor left
+    closeSoon();
+  });
+  tab.addEventListener('click', (e) => setPanel(!panelOpen, e.detail === 0));
+  bind('panelClose').addEventListener('click', () => { if (prefs.pinned) setPinned(false); setPanel(false); });
+  bind('panelPin').addEventListener('click', () => setPinned(!prefs.pinned));
+  document.addEventListener('pointerdown', (e) => {
+    if (panelOpen && !prefs.pinned && !panel.contains(e.target) && !tab.contains(e.target) && !bind('edgeZone').contains(e.target)) setPanel(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !panelOpen) return;
+    if (!bind('autoForm').hidden) { closeAutoForm(); return; }
+    if (!bind('customise').hidden) { setEditing(false); return; }
+    if (!prefs.pinned) setPanel(false);
+  });
+  // touch: swipe in from the right edge to open, swipe the tiles to the right to close
+  let swipe = null;
+  document.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    if (!panelOpen && t.clientX > innerWidth - 28) swipe = { x: t.clientX, y: t.clientY, opening: true };
+    else if (panelOpen && panel.contains(e.target)) swipe = { x: t.clientX, y: t.clientY, opening: false };
+    else swipe = null;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!swipe) return;
+    const t = e.touches[0], dx = t.clientX - swipe.x;
+    if (Math.abs(t.clientY - swipe.y) > 40) { swipe = null; return; }
+    dropY = t.clientY;
+    if (swipe.opening && dx < -36) { setPanel(true); swipe = null; }
+    else if (!swipe.opening && dx > 70 && !prefs.pinned) { setPanel(false); swipe = null; }
+  }, { passive: true });
+
+  // ---- temperature
+  function renderClimate() {
+    const host = bind('climate'), chart = bind('chart'), meta = bind('chartMeta');
+    chart.hidden = true;
+    meta.textContent = '';
+    if (!S()) { host.innerHTML = '<p class="empty-line">Waiting for the node.</p>'; return; }
+    if (!hasSensor()) {
+      host.innerHTML = '<p class="empty-line">This board has no temperature sensor. A DHT22 or SHT31 on a free pin would show the room’s temperature and humidity here.</p>';
+      return;
+    }
+    const s = S().sensors, c = comfortOf();
+    if (!s?.ok) { host.innerHTML = '<p class="empty-line">The sensor isn’t answering. Check its wiring; the controls still work.</p>'; return; }
+    const t = s.temperature_c, hu = s.humidity_pct, hot = t > c.max_c, cold = t < c.min_c;
+    const note = hot ? `${nf1.format(t - c.max_c)}${NB}°C above your ${nf0.format(c.max_c)}${NB}°C limit`
+      : cold ? `${nf1.format(c.min_c - t)}${NB}°C below your ${nf0.format(c.min_c)}${NB}°C floor`
+      : `Comfortable: ${nf0.format(c.min_c)}–${nf0.format(c.max_c)}${NB}°C`;
+    host.innerHTML = `<div class="climate">
+      <div><div class="big warm num">${unit(nf1.format(t), '°C')}</div><div class="lbl">Temperature</div></div>
+      <div><div class="big teal num">${unit(nf1.format(hu), '%')}</div><div class="lbl">Humidity</div></div>
+      <p class="note${hot || cold ? ' warn' : ''}">${note}</p>
+    </div>`;
+    chart.hidden = false;
+    meta.textContent = 'Last hour';
+  }
+
+  // ---- who's here
+  const ago = (d) => {
+    const s = Math.max(0, (Date.now() - d) / 1000);
+    return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  };
+  const dayTime = (d) => (new Date().toDateString() === d.toDateString() ? `today ${clock(d)}` : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${clock(d)}`);
+  let editingMe = false;
+  function renderMe() {
+    const host = bind('me');
+    if (host.contains(document.activeElement) && document.activeElement.matches('input')) return;   // they are typing
+    if (me.account && !me.account.guest) {      // the name comes with the account
+      host.innerHTML = `<p>You’re <b>${esc(me.name)}</b> on this ${esc(me.device)}, signed in${me.account.email ? ` as ${esc(me.account.email)}` : ''}.</p>`;
+      return;
+    }
+    host.innerHTML = me.name && !editingMe
+      ? `<p>You’re <b>${esc(me.name)}</b> on this ${esc(me.device)}.</p><button class="text-btn" type="button" data-act="change">Change</button>`
+      : `<form data-act="save"><label for="me-name">${me.name ? 'Your name' : `Who’s using this ${esc(me.device)}?`}</label>
+          <input class="input" id="me-name" name="name" maxlength="24" autocomplete="nickname" placeholder="Your name" value="${esc(me.name)}">
+          <button class="btn primary" type="submit">Save</button></form>`;
+  }
+  bind('me').addEventListener('click', (e) => {
+    if (!e.target.closest('[data-act="change"]')) return;
+    editingMe = true; renderMe(); document.getElementById('me-name').focus();
+  });
+  bind('me').addEventListener('submit', (e) => {
+    e.preventDefault();
+    me.name = e.target.elements.name.value.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 24);
+    try { me.name ? localStorage.setItem('homenode.name', me.name) : localStorage.removeItem('homenode.name'); } catch { /* this visit only */ }
+    editingMe = false;
+    document.activeElement.blur();
+    identify();
+    renderMe();
+  });
+  function renderPeople() {
+    renderMe();
+    const list = bind('people');
+    const ppl = (S()?.people || []).slice().sort((a, b) => (b.online - a.online) || ((b.seenAt || b.sinceAt) - (a.seenAt || a.sinceAt)));
+    bind('peopleMeta').textContent = S() ? `${ppl.filter((p) => p.online).length} online` : '';
+    if (!ppl.length) { list.innerHTML = `<li class="empty-line" style="display:block">${S() ? 'Nobody has said who they are yet.' : 'Waiting for the node.'}</li>`; return; }
+    list.innerHTML = ppl.map((p) => {
+      const when = p.online ? `here since ${clock(p.sinceAt)}` : `left ${ago(p.seenAt || p.sinceAt)}`;
+      return `<li>
+        <span class="avatar" data-online="${!!p.online}">${p.name ? esc(p.name[0]) : icon('person')}</span>
+        <span class="p-name">${esc(p.name || 'Unnamed')}</span>
+        ${p.id === app.you ? '<span class="badge">You</span>' : '<span></span>'}
+        <span class="p-sub">${esc(p.device)} · ${esc(when)}</span>
+      </li>`;
+    }).join('');
+  }
+
+  // ---- automations: kept and run on the node; each says who added it
+  const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+  const outName = (id) => S()?.outputs.find((o) => o.id === id)?.name || id;
+  const whenText = (w) => (w.at != null ? `Every day at ${w.at}` : w.above_c != null ? `When it’s above ${nf1.format(w.above_c)}${NB}°C` : `When it’s below ${nf1.format(w.below_c)}${NB}°C`);
+  function renderAutomations() {
+    const list = bind('autos');
+    if (!S()) { list.innerHTML = '<li class="empty-line" style="display:block">Waiting for the node.</li>'; return; }
+    const autos = S().automations || [];
+    if (!autos.length) { list.innerHTML = '<li class="empty-line" style="display:block">None yet. An automation runs on the node itself, so it works with every phone off.</li>'; return; }
+    list.innerHTML = autos.map((a) => `
+      <li data-id="${esc(a.id)}" data-enabled="${a.enabled}">
+        <div class="a-name">${esc(a.name)}</div>
+        <div class="a-rule">${esc(whenText(a.when))} → <b>${esc(outName(a.then.output))} ${a.then.on ? 'on' : 'off'}</b></div>
+        <div class="a-by"><span class="avatar" aria-hidden="true">${esc((a.by || '?')[0])}</span><span>Added by ${esc(a.by || 'someone')}, ${esc(dayTime(a.createdAt))}${a.lastRunAt ? ` · ran ${esc(dayTime(a.lastRunAt))}` : ''}</span></div>
+        <div class="a-side">
+          <input class="switch" type="checkbox" role="switch"${a.enabled ? ' checked' : ''} aria-label="${esc(a.name)}: ${a.enabled ? 'on' : 'paused'}">
+          <button class="a-remove" type="button">Remove</button>
+        </div>
+      </li>`).join('');
+  }
+  bind('autos').addEventListener('change', (e) => {
+    if (!e.target.matches('.switch')) return;
+    const id = e.target.closest('li').dataset.id;
+    ask({ type: 'automation', op: 'enable', id, enabled: e.target.checked })
+      .catch((err) => { addLog('Automation not changed', err.message, true, 'automation'); renderAutomations(); });
+  });
+  bind('autos').addEventListener('click', (e) => {
+    const b = e.target.closest('.a-remove');
+    if (!b) return;
+    if (b.dataset.confirm !== 'true') {                // two steps, so a stray tap removes nothing
+      b.dataset.confirm = 'true'; b.textContent = 'Tap again to remove';
+      setTimeout(() => { if (b.isConnected) { b.dataset.confirm = 'false'; b.textContent = 'Remove'; } }, 3500);
+      return;
+    }
+    ask({ type: 'automation', op: 'remove', id: b.closest('li').dataset.id })
+      .catch((err) => addLog('Automation not removed', err.message, true, 'automation'));
+  });
+
+  const autoForm = bind('autoForm');
+  function openAutoForm() {
+    if (!S()) return;
+    const f = autoForm.elements;
+    f.when.innerHTML = '<option value="at">At a time</option>' + (hasSensor() ? '<option value="above">Warmer than</option><option value="below">Cooler than</option>' : '');
+    f.output.innerHTML = S().outputs.map((o) => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('');
+    f.temp.value = comfortOf().max_c;
+    f.name.value = '';
+    bind('autoQuick').innerHTML = [['Sunset', Daylight.SUNSET], ['Sunrise', Daylight.SUNRISE], ['Bedtime', 23]]
+      .map(([label, h]) => `<button class="chip-btn" type="button" data-at="${hhmm(h)}">${label} ${hhmm(h)}</button>`).join('');
+    f.at.value = hhmm(Daylight.SUNSET);
+    bind('autoStatus').textContent = '';
+    autoForm.hidden = false;
+    syncAutoForm();
+    f.when.focus();
+  }
+  function closeAutoForm() { autoForm.hidden = true; bind('autoNew').focus(); }
+  function formAutomation() {
+    const f = autoForm.elements, kind = f.when.value, temp = Number(f.temp.value);
+    const when = kind === 'at' ? { at: f.at.value } : kind === 'above' ? { above_c: temp } : { below_c: temp };
+    return { when, then: { output: f.output.value, on: f.on.value === 'on' } };
+  }
+  function syncAutoForm() {
+    const f = autoForm.elements, timed = f.when.value === 'at';
+    f.at.hidden = !timed; f.temp.hidden = timed; bind('autoQuick').hidden = !timed;
+    const a = formAutomation();
+    f.name.placeholder = `${outName(a.then.output)} ${a.then.on ? 'on' : 'off'} ${a.when.at ? `at ${a.when.at}` : a.when.above_c != null ? `above ${a.when.above_c} °C` : `below ${a.when.below_c} °C`}`;
+  }
+  autoForm.addEventListener('input', syncAutoForm);
+  autoForm.addEventListener('change', syncAutoForm);
+  bind('autoQuick').addEventListener('click', (e) => { const b = e.target.closest('[data-at]'); if (b) { autoForm.elements.at.value = b.dataset.at; syncAutoForm(); } });
+  bind('autoNew').addEventListener('click', () => (autoForm.hidden ? openAutoForm() : closeAutoForm()));
+  bind('autoCancel').addEventListener('click', closeAutoForm);
+  autoForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const a = formAutomation(), status = bind('autoStatus');
+    if (a.when.at !== undefined && !/^\d{2}:\d{2}$/.test(a.when.at)) { status.textContent = 'Pick a time.'; status.className = 'form-status err'; return; }
+    if (a.when.at === undefined && !Number.isFinite(a.when.above_c ?? a.when.below_c)) { status.textContent = 'Enter a temperature.'; status.className = 'form-status err'; return; }
+    a.name = autoForm.elements.name.value.trim() || autoForm.elements.name.placeholder;
+    status.textContent = 'Saving on the node…'; status.className = 'form-status';
+    try {
+      await ask({ type: 'automation', op: 'add', automation: a });
+      closeAutoForm();
+    } catch (err) {
+      status.textContent = `${err.message}.`; status.className = 'form-status err';
+    }
+  });
+
+  // ------------------------------------------------------------------ adding an appliance to the room
+  // Pick what it is (one of the room's own fittings that isn't connected yet, or a light or appliance to place),
+  // name it, say which pin drives it; a placed one is then put down by tapping the room. The node stores it.
+  const addForm = bind('addForm'), addWrap = document.querySelector('.roomview .scene-wrap');
+  const { FIXTURES } = Rooms;
+  function addChoices() {
+    const r = ROOMS[roomId], outs = S()?.outputs || [];
+    const fittings = Object.entries(r.devices).filter(([id]) => !outs.some((o) => o.id === id))
+      .map(([id, d]) => ({ value: `fit:${id}`, label: d.label, glyph: GLYPH_FOR[id] || 'bulb', light: !!d.light }));
+    const placed = Object.entries(FIXTURES).map(([type, f]) => ({ value: `fx:${type}`, label: f.label, glyph: FIXTURE_GLYPH[type], light: !!f.light }));
+    return [...fittings, ...placed];
+  }
+  const chosen = () => addChoices().find((c) => c.value === addForm.elements.what?.value) || addChoices()[0];
+  function openAddForm() {
+    if (!S() || !canAdd()) return;
+    Scene.stopPlacing();
+    const f = addForm.elements, choices = addChoices();
+    bind('addTitle').textContent = `Add to ${inRoom(roomId)}`;
+    bind('addWhat').innerHTML = choices.map((c, i) => `<label class="what-opt"><input type="radio" name="what" value="${esc(c.value)}"${i ? '' : ' checked'}>${icon(c.glyph)}<span>${esc(c.label)}</span></label>`).join('');
+    const pins = S().free_pins || [];
+    f.pin.innerHTML = pins.map((p) => `<option value="${p}">GPIO ${p}</option>`).join('') + '<option value="">Not wired yet</option>';
+    f.pin.value = pins.length ? String(pins[0]) : '';
+    f.name.value = '';
+    f.kind.value = 'switch';
+    setAddStep('details');
+    addForm.hidden = false;
+    addWrap.classList.add('adding');
+    syncAddForm();
+    addForm.querySelector('input[name="what"]:checked')?.focus();
+  }
+  function closeAddForm(focusBack = true) {
+    Scene.stopPlacing();
+    addForm.hidden = true;
+    addWrap.classList.remove('adding');
+    if (focusBack) document.querySelector('.room-devices [data-add]')?.focus();
+  }
+  function setAddStep(step) {
+    addForm.dataset.step = step;
+    bind('addDetails').hidden = step !== 'details';
+    bind('addGo').hidden = step !== 'details';
+    bind('addHint').hidden = step !== 'place';
+    bind('addCancel').textContent = step === 'place' ? 'Back' : 'Cancel';
+    if (step === 'details') bind('addStatus').textContent = '';
+  }
+  function syncAddForm() {
+    const c = chosen(), f = addForm.elements;
+    f.name.placeholder = c.label;
+    bind('addKindWrap').hidden = !c.light;
+    if (!c.light) f.kind.value = 'switch';
+    bind('addGo').textContent = c.value.startsWith('fx:') ? 'Place it in the room' : 'Add it';
+    bind('addPinNote').textContent = f.pin.value === '' ? 'It switches in the app only, until it’s wired.' : `The node switches GPIO ${f.pin.value}.`;
+  }
+  function addDetails() {
+    const f = addForm.elements, c = chosen();
+    return { name: f.name.value.trim() || c.label, kind: f.kind.value, pin: f.pin.value === '' ? null : Number(f.pin.value), room: roomId };
+  }
+  async function saveAppliance(appliance) {
+    const status = bind('addStatus');
+    status.textContent = 'Saving on the node…'; status.className = 'form-status';
+    try {
+      await ask({ type: 'appliance', op: 'add', appliance });
+      addLog(`Added ${quote(appliance.name)}`, `In ${inRoom(roomId)}${appliance.pin == null ? ', not wired yet' : `, GPIO ${appliance.pin}`}`, false, 'app');
+      closeAddForm();
+    } catch (err) {
+      setAddStep('details');
+      status.textContent = `${err.message}.`; status.className = 'form-status err';
+    }
+  }
+  addForm.addEventListener('change', syncAddForm);
+  addForm.addEventListener('input', syncAddForm);
+  addForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const c = chosen(), details = addDetails();
+    if (c.value.startsWith('fit:')) { saveAppliance({ ...details, id: c.value.slice(4) }); return; }
+    const type = c.value.slice(3);
+    setAddStep('place');
+    bind('addHint').textContent = `Tap the floor where the ${FIXTURES[type].label.toLowerCase()} goes. Arrow keys and Enter work too.`;
+    Scene.place(type, {
+      onPlace: (x, y) => saveAppliance({ ...details, fixture: { type, x, y } }),
+      onCancel: () => { setAddStep('details'); addForm.querySelector('input[name="what"]:checked')?.focus(); },
+    });
+  });
+  bind('addCancel').addEventListener('click', () => {
+    if (addForm.dataset.step === 'place') { Scene.stopPlacing(); setAddStep('details'); addForm.querySelector('input[name="what"]:checked')?.focus(); }
+    else closeAddForm();
+  });
+  addForm.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeAddForm(); } });
+  bind('roomDevices').addEventListener('click', (e) => {
+    if (e.target.closest('[data-add]')) { addForm.hidden ? openAddForm() : closeAddForm(); return; }
+    const b = e.target.closest('[data-remove]');
+    if (!b) return;
+    if (b.dataset.confirm !== 'true') {                // two steps, so a stray tap removes nothing
+      b.dataset.confirm = 'true'; b.textContent = 'Tap again to remove';
+      setTimeout(() => { if (b.isConnected) { b.dataset.confirm = 'false'; b.textContent = 'Remove'; } }, 3500);
+      return;
+    }
+    const id = b.closest('.device').dataset.id, name = S()?.outputs.find((o) => o.id === id)?.name || 'Appliance';
+    ask({ type: 'appliance', op: 'remove', id })
+      .then(() => addLog(`Removed ${quote(name)}`, `From ${inRoom(roomId)}`, false, 'app'))
+      .catch((err) => addLog(`${name} not removed`, err.message, true, 'app'));
+  });
+
+  // ------------------------------------------------------------------ routes
+  //   #/             the whole house       #/room/<id>   one room       #/connection
+  // House → room: the camera flies into the room first, then the room's own view takes over.
+  // Room → house: the house starts on that room and flies back out.
+  const views = { overview: 'Home', room: 'Room', connection: 'Connection' };
+  let view = null, routing = 0;
+  const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function parseRoute() {
+    const m = location.hash.match(/^#\/room\/([a-z0-9_]+)$/);
+    if (m && ROOMS[m[1]] && !ROOMS[m[1]].passive) return { name: 'room', room: m[1] };
+    return { name: location.hash === '#/connection' ? 'connection' : 'overview' };
+  }
+  function showView(name) {
+    // (the body carries data-view too, for the styles: it's not one of the views)
+    document.querySelectorAll('[data-view]').forEach((v) => { if (v !== document.body) v.hidden = !v.dataset.view.split(' ').includes(name); });
+    document.querySelectorAll('[data-route]').forEach((a) => (a.dataset.route === name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+    document.body.dataset.view = name;
+  }
+  async function route() {
+    const next = parseRoute(), prev = view, token = ++routing;
+    if (next.name === 'room' && prev?.name === 'overview' && sceneMounted && !reducedMotion() && !document.hidden) {
+      document.body.classList.add('flying');
+      await House.zoomIn(next.room);
+      document.body.classList.remove('flying');
+      if (token !== routing) return;              // they went somewhere else meanwhile
+    }
+    if (addForm && !addForm.hidden && (next.name !== 'room' || next.room !== roomId)) closeAddForm(false);
+    if (next.name === 'room' && next.room !== roomId) { roomId = next.room; if (sceneMounted) Scene.show(roomId); }
+    showView(next.name);
+    view = next;
+    document.title = `${next.name === 'room' ? ROOMS[next.room].name : views[next.name]} · ES-Wagen Homes`;
+    bind('roomTop').textContent = next.name === 'room' ? ROOMS[next.room].name : next.name === 'overview' ? 'Home' : 'Connection';
+    if (next.name === 'room') {
+      const sec = document.querySelector('.roomview');
+      sec.classList.remove('arrive'); void sec.offsetWidth; sec.classList.add('arrive');
+      renderReadout(); renderRoomView();
+      requestAnimationFrame(renderChart);
+    }
+    if (next.name === 'overview' && sceneMounted) {
+      if (prev?.name === 'room') House.zoomOut(prev.room); else House.reset();
+    }
+  }
   window.addEventListener('hashchange', route);
 
-  $('[data-action="reconnect"]').addEventListener('click', () => { retry = 0; addLog('Reconnecting', 'Asked from the Node panel'); connect(); });
+  bind('pillLink').addEventListener('click', () => { retry = 0; addLog('Reconnecting', 'Asked from the app', false, 'link'); connect(); });
 
   const form = bind('addressForm'), input = $('#address'), status = bind('addressStatus');
   input.value = saved();
@@ -473,21 +1482,62 @@
     status.textContent = `Checking ${nodeHost()}…`; status.className = 'form-status';
     try {
       const st = await http('/api/state');
-      status.textContent = `Found “${st.node.name}”, firmware ${st.node.fw}.`;
+      status.textContent = `Found ${quote(st.node.name)}, firmware ${st.node.fw}.`;
       app.state = null; app.history = null; builtFor = '';
       retry = 0; connect();
-    } catch (err) {
+    } catch {
       status.textContent = `No answer from ${nodeHost()}. Is the phone on the same Wi-Fi?`;
       status.className = 'form-status err';
     }
   });
 
-  // refresh the stale-data and uptime wording without waiting for a message
+  // the clock ticks; a socket that has gone quiet is closed, so the reconnect logic takes over
+  // ?cycle=N plays a day in N seconds, so the room is redrawn ten times a second instead
+  if (Daylight.preview && new URLSearchParams(location.search).has('cycle')) setInterval(() => { renderTop(); renderSky(); }, 100);
   setInterval(() => {
+    renderTop();
+    renderSky();
     if (app.conn === 'live' && app.lastData && Date.now() - app.lastData > STALE_MS) { ws?.close(); }
   }, 2000);
 
+  // ------------------------------------------------------------------ the account (js/auth.js)
+  function renderAccount() {
+    const u = me.account, box = bind('account');
+    box.hidden = !u;
+    if (!u) return;
+    // a chosen avatar first, then the Google photo, then the first letter of the name
+    const btn = bind('accountBtn'), initial = esc((u.name || u.email || 'G')[0].toUpperCase());
+    btn.innerHTML = Avatars.get(u.avatar) ? Avatars.html(u.avatar) : u.photo ? `<img src="${esc(u.photo)}" alt="" referrerpolicy="no-referrer">` : initial;
+    btn.querySelector('img')?.addEventListener('error', () => { btn.textContent = initial; });
+    btn.setAttribute('aria-label', `Account: ${u.name || u.email || (u.guest ? 'guest' : 'not signed in')}`);
+    bind('accountName').textContent = u.guest ? u.name || 'Guest' : u.name || u.email;
+    bind('accountMail').textContent = u.guest ? 'Guest on this phone, no account.' : u.offline ? `${u.email} (offline)` : u.email;
+    bind('signOut').textContent = u.guest ? 'Leave guest mode' : 'Sign out';
+    Avatars.picker(bind('accountAvatars'), u.avatar, (id) => Auth.setAvatar(id));
+  }
+  function setAccountMenu(open) {
+    bind('accountMenu').hidden = !open;
+    bind('accountBtn').setAttribute('aria-expanded', String(open));
+  }
+  bind('accountBtn').addEventListener('click', () => setAccountMenu(bind('accountMenu').hidden));
+  document.addEventListener('click', (e) => { if (!e.target.closest('[data-bind="account"]')) setAccountMenu(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !bind('accountMenu').hidden) { setAccountMenu(false); bind('accountBtn').focus(); } });
+  bind('signOut').addEventListener('click', () => Auth.signOut());
+
+  setPinned(prefs.pinned);
   route();
   render();
-  connect();
+  // nothing talks to the node until someone is signed in, so the sign-in page never shows up as an
+  // unnamed person on the others' screens
+  let started = false;
+  Auth.start((user) => {
+    document.body.classList.toggle('auth-on', !user);
+    me.account = user;
+    renderAccount();
+    if (!user) return;
+    if (prefs.pinned) setPinned(true);           // a pinned panel opens once the sign-in page has gone
+    if (user.name) { me.name = user.name.slice(0, 24); try { localStorage.setItem('homenode.name', me.name); } catch { /* this visit only */ } }
+    renderMe();
+    if (!started) { started = true; connect(); } else identify();
+  });
 })();

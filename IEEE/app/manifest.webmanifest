@@ -1,10 +1,10 @@
 {
-  "name": "HomeNode",
-  "short_name": "HomeNode",
+  "name": "ES-Wagen Homes",
+  "short_name": "ES-Wagen",
   "description": "Control your ESP32 home node: lights, fan, dimmer, temperature and humidity.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#ffffff",
+  "background_color": "#0c0908",
+  "theme_color": "#120e0c",
   "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }

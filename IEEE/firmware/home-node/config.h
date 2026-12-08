@@ -5,7 +5,7 @@
 // ----------------------------------------------------------------- identity
 #define NODE_NAME      "Living room"   // shown as the room name in the app
 #define HOSTNAME       "homenode"      // reachable as http://homenode.local (mDNS)
-#define FW_VERSION     "0.1.0"
+#define FW_VERSION     "0.2.0"
 
 // ----------------------------------------------------------------- Wi-Fi
 // Credentials live in secrets.h (copy secrets.example.h → secrets.h; never commit secrets.h).
@@ -37,13 +37,29 @@ struct Output {
   uint8_t     pin;
   bool        on;     // state at boot
   uint8_t     level;  // 0–100, dimmers only
+  const char* room;   // where it is in the house: living, dining, kitchen, garage, hall, bed1, bed2, bed3, bath
+                      // (left out, or a room the app doesn't know: living). The app puts it in that room's view.
+  const char* by = "boot";      // who changed it last: boot | app | automation (set by the firmware)
+  uint32_t    changedAt = 0;    // millis() of that change
 };
 
 // Add, remove or rename outputs here; the app builds its controls from this list.
+// One node drives the whole house: the app shows each output in its room. These ids are the ones the
+// app has a drawing for (docs/API.md, "room"); any other id still gets a control in its room.
+// Pins: all safe for output on an ESP32 (no strapping, flash or input-only pins; 4 is the DHT22).
+// Still free: 14 (pulses at boot, avoid for relays), 16 and 17 (not on WROVER modules).
 static Output OUTPUTS[] = {
-  { "light", "Ceiling light", KIND_SWITCH, 26, false, 0 },
-  { "lamp",  "Desk lamp",     KIND_DIMMER, 25, false, 60 },
-  { "fan",   "Fan",           KIND_SWITCH, 27, false, 0 },
+  { "light",         "Ceiling light",     KIND_SWITCH, 26, false, 0,  "living" },
+  { "lamp",          "Surround lighting", KIND_DIMMER, 25, false, 60, "living" },  // 12 V LED strip
+  { "fan",           "Fan",               KIND_SWITCH, 27, false, 0,  "living" },
+  { "dining_light",  "Pendant",           KIND_SWITCH, 33, false, 0,  "dining" },
+  { "kitchen_light", "Island lights",     KIND_SWITCH, 13, false, 0,  "kitchen" },
+  { "garage_light",  "Garage light",      KIND_SWITCH, 18, false, 0,  "garage" },
+  { "stair_lights",  "Step lights",       KIND_SWITCH, 19, false, 0,  "hall" },
+  { "bed1_light",    "Bedside lamps",     KIND_SWITCH, 21, false, 0,  "bed1" },
+  { "bed2_light",    "Ceiling light",     KIND_SWITCH, 22, false, 0,  "bed2" },
+  { "bed3_light",    "Ceiling light",     KIND_SWITCH, 23, false, 0,  "bed3" },
+  { "bath_light",    "Bathroom light",    KIND_SWITCH, 32, false, 0,  "bath" },
 };
 static const size_t OUTPUT_COUNT = sizeof(OUTPUTS) / sizeof(OUTPUTS[0]);
 
