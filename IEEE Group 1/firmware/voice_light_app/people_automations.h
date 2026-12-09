@@ -31,6 +31,9 @@ static void autoSwitch(const char *output, bool on, uint16_t rule);  // from loo
     pa::loop()                           in loop()
     pa::heard(id) / pa::leave(id)        on WS_EVT_DATA / WS_EVT_DISCONNECT
     pa::recordOutput(id, output, on, level)   after an app's "set" succeeded (shown on that person's card)
+    pa::recordAppliance(id, op, name)    after an app's "appliance" succeeded (boards that offer "appliances")
+    pa::removeRulesFor(output)           when an output goes away: its automations go with it
+    pa::nameOf(id, buf, n)               who sent this message (their "identify" name, or "Someone")
     pa::handle(client, type, in, out)    for every WebSocket message; true when it was "identify" or "automation"
                                          (then send `out` unless it is null)
     pa::writeState(st)                   inside writeState()
@@ -45,9 +48,10 @@ namespace pa {
 static const int MAX_PEOPLE = 8, MAX_RULES = 8;
 static const uint32_t SILENT_MS = 30000;          // the app pings every 10 s; 30 s of nothing means it's gone
 
-// one thing a person did from their app: switched an output, or added/removed/paused/resumed an automation
+// one thing a person did from their app: switched an output, added/removed/paused/resumed an automation,
+// or added/changed/removed an appliance
 struct Act {
-  uint8_t kind;                                    // 0 output, 1 automation
+  uint8_t kind;                                    // 0 output, 1 automation, 2 appliance
   char output[16]; bool on; int8_t level;          // output (level -1: not a dimmer change)
   char op[8]; char name[41]; int8_t enabled;       // automation (enabled -1: not "enable")
   uint32_t atMs;
@@ -191,6 +195,8 @@ static void writeAct(JsonObject o, const Act &a) {
   if (a.kind == 0) {
     o["kind"] = "output"; o["output"] = a.output; o["on"] = a.on;
     if (a.level >= 0) o["level"] = a.level;
+  } else if (a.kind == 2) {
+    o["kind"] = "appliance"; o["op"] = a.op; o["name"] = a.name;
   } else {
     o["kind"] = "automation"; o["op"] = a.op; o["name"] = a.name;
     if (a.enabled >= 0) o["enabled"] = (bool)a.enabled;
@@ -386,6 +392,35 @@ static void recordOutput(uint32_t cid, const char *output, bool on, int level) {
   a.kind = 0; a.on = on; a.level = (int8_t)level; a.enabled = -1;
   strlcpy(a.output, output, sizeof a.output);
   record(personFor(cid), a);
+}
+
+// the sketch calls this after an app's "appliance" message succeeded (op: add, update or remove)
+static void recordAppliance(uint32_t cid, const char *op, const char *name) {
+  Lock l;
+  Act a{};
+  a.kind = 2; a.level = -1; a.enabled = -1;
+  strlcpy(a.op, op, sizeof a.op);
+  strlcpy(a.name, name, sizeof a.name);
+  record(personFor(cid), a);
+}
+
+// an output was removed: an automation can't switch what isn't there
+static void removeRulesFor(const char *output) {
+  Lock l;
+  for (auto &r : rules) {
+    if (!r.used || strcmp(r.output, output)) continue;
+    queueChange("remove", r.id, "", r.name);
+    Serial.printf("[auto] removed with its output: %s\n", r.name);
+    r = Rule{};
+    rulesDirty = true;
+  }
+}
+
+// the name this connection gave in "identify", or "Someone"
+static void nameOf(uint32_t cid, char *out, size_t n) {
+  Lock l;
+  Person *p = personFor(cid);
+  strlcpy(out, (p && *p->name) ? p->name : "Someone", n);
 }
 
 static void heard(uint32_t cid) {

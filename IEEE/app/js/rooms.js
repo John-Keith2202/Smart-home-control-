@@ -725,19 +725,78 @@
   // An output added from the app carries fixture: { type, x, y }: what it is, and the spot on the floor of its
   // room it was placed on (room units). fixture(output, room) gives the same kind of definition as a room's own
   // devices, so it is drawn, lit and switched like them.
+  //   kinds   how it can be controlled (the first is the default); "rgb" takes three ports and has a colour
+  //   group   where the add form lists it: lights, or other appliances
   const FIXTURES = {
-    pendant: { label: 'Pendant light', light: true },
-    lamp: { label: 'Floor lamp', light: true },
-    strip: { label: 'LED strip', light: true },
-    fan: { label: 'Fan' },
-    socket: { label: 'Plug-in appliance' },
+    pendant: { label: 'Ceiling light', light: true, kinds: ['switch', 'dimmer'], group: 'light' },
+    lamp: { label: 'Floor lamp', light: true, kinds: ['switch', 'dimmer'], group: 'light' },
+    strip: { label: 'LED strip', light: true, kinds: ['switch', 'dimmer'], group: 'light' },
+    rgblamp: { label: 'RGB lamp', light: true, kinds: ['rgb'], group: 'light' },
+    vacuum: { label: 'Robot vacuum', kinds: ['switch'], group: 'appliance' },
+    fan: { label: 'Fan', kinds: ['switch'], group: 'appliance' },
+    socket: { label: 'Plug-in appliance', kinds: ['switch'], group: 'appliance' },
   };
   const clamp = (v, a, b) => Math.min(b, Math.max(a, Number(v) || 0));
+  const RX = C * Math.SQRT2, RY = Math.SQRT1_2;   // a circle of radius 1 on the floor, as an ellipse on screen
+  // an RGB lamp's colour: each drawing sets --rgb-<id> on its <svg> from the output's colour (scene.js, house.js)
+  const rgbVar = (id) => `var(--rgb-${id}, #ff4fa3)`;
   function fixture(o, r) {
     const f = o.fixture, t = f && FIXTURES[f.type];
     if (!t || !r) return null;
     const x = clamp(f.x, 0.4, r.w - 0.4), y = clamp(f.y, 0.4, r.d - 0.4);
     const alongX = x <= y;                 // the nearer far wall: x = 0 (true) or y = 0
+    // an RGB lamp: a glass globe on a stand. Its light is its colour: on the floor round it, on the nearer wall,
+    // and a faint tint over the whole room
+    if (f.type === 'rgblamp') return { light: true, rgb: true, weight: 0.55, glow: [x, y, 3.4], label: t.label, draw(ctx) {
+      const k = ctx.house ? 'h' : 's', c = rgbVar(o.id), g = `hn-rgb${k}-${o.id}`, gw = `${g}-w`;
+      const stops = (a) => a.map(([off, op]) => `<stop offset="${off}" style="stop-color:${c}" stop-opacity="${op}"/>`).join('');
+      const defs = `<radialGradient id="${g}">${stops([[0, 0.9], [0.4, 0.38], [1, 0]])}</radialGradient>`
+        + `<linearGradient id="${gw}" x1="0" y1="0" x2="0" y2="1">${stops([[0, 0.6], [0.4, 0.26], [1, 0.03]])}</linearGradient>`;
+      const [bx, by] = P(x, y, 0), [sx, sy] = P(x, y, 1.1), [gx, gy] = P(x, y, 1.6);
+      const body = `<defs>${defs}</defs>
+        <ellipse cx="${n3(bx)}" cy="${n3(by)}" rx="${n3(0.32 * RX)}" ry="${n3(0.32 * RY)}" fill="#2b2522"/>${seg('#8c7b68', 0.07, [bx, by], [sx, sy])}
+        <ellipse cx="${n3(sx)}" cy="${n3(sy)}" rx="0.26" ry="0.1" fill="#6b5a4e"/>
+        <circle class="halo" cx="${n3(gx)}" cy="${n3(gy)}" r="1.7" fill="url(#${g})"/>
+        <circle class="rgb-globe" style="--c:${c}" cx="${n3(gx)}" cy="${n3(gy)}" r="0.52"/>
+        <ellipse cx="${n3(gx - 0.16)}" cy="${n3(gy - 0.2)}" rx="0.15" ry="0.09" fill="#fff" opacity="0.35"/>`;
+      if (ctx.house) return { body, at: [gx + 0.8, gy - 0.4], house: true };
+      const near = (cx, cy, rr) => { const [ex, ey] = P(cx, cy); return `<ellipse cx="${n3(ex)}" cy="${n3(ey)}" rx="${n3(rr * RX)}" ry="${n3(rr * RY)}" fill="url(#${g})"/>`; };
+      const span = 3.4, wall = alongX
+        ? (() => { const a = Math.max(0.2, y - span), b = Math.min(r.d - 0.2, y + span); return `<rect transform="${onPlaneX(0.02)}" x="${n3(a)}" y="0" width="${n3(b - a)}" height="${n3(H - 0.4)}" fill="url(#${gw})"/>`; })()
+        : (() => { const a = Math.max(0.2, x - span), b = Math.min(r.w - 0.2, x + span); return `<rect transform="${onPlaneY(0.02)}" x="${n3(a)}" y="0" width="${n3(b - a)}" height="${n3(H - 0.4)}" fill="url(#${gw})"/>`; })();
+      return {
+        wash: wall + `<g opacity="0.55">${near(r.w / 2, r.d / 2, Math.max(r.w, r.d) * 0.8)}</g>`,
+        pool: near(x, y, 3.4),
+        body, at: [gx + 0.8, gy - 0.4],
+      };
+    } };
+    // a robot vacuum: it sits on its spot, and while it's on it cleans the floor round it in lanes, then comes back
+    if (f.type === 'vacuum') return { label: t.label, draw(ctx) {
+      const rr = 0.36, h = 0.2, [cx, cy] = P(x, y, 0), rx = rr * RX, ry = rr * RY;
+      // the lanes, in floor units, and as moves on screen from where it sits
+      const x0 = Math.max(0.7, x - 3.2), x1 = Math.min(r.w - 0.7, x + 3.2), y0 = Math.max(0.7, y - 3), y1 = Math.min(r.d - 0.7, y + 3);
+      const way = [[x, y]];
+      for (let yy = y0, k = 0; yy <= y1 + 1e-6; yy += 1.2, k++) way.push(k % 2 ? [x1, yy] : [x0, yy], k % 2 ? [x0, yy] : [x1, yy]);
+      way.push([x, y]);
+      let len = 0;
+      const at = way.map((p, i) => { if (i) len += Math.hypot(p[0] - way[i - 1][0], p[1] - way[i - 1][1]); return len; });
+      const name = `vac-${o.id}-${Math.round(x * 10)}-${Math.round(y * 10)}`;
+      const frames = way.map(([px, py], i) => { const [ex, ey] = P(px, py); return `${n3((at[i] / len) * 100)}%{transform:translate(${n3(ex - cx)}px,${n3(ey - cy)}px)}`; }).join('');
+      const side = `M ${n3(cx - rx)} ${n3(cy - 0.02)} A ${n3(rx)} ${n3(ry)} 0 0 0 ${n3(cx + rx)} ${n3(cy - 0.02)} L ${n3(cx + rx)} ${n3(cy - h)} A ${n3(rx)} ${n3(ry)} 0 0 0 ${n3(cx - rx)} ${n3(cy - h)} Z`;
+      return {
+        body: `<style>@keyframes ${name}{${frames}}</style>
+          <ellipse class="vac-home" cx="${n3(cx)}" cy="${n3(cy)}" rx="${n3(rx * 1.35)}" ry="${n3(ry * 1.35)}"/>
+          <g class="vac-bot" style="animation-name:${name};--vac-s:${n3(len / 1.3 + 2)}s">
+            <ellipse cx="${n3(cx)}" cy="${n3(cy + 0.03)}" rx="${n3(rx * 1.08)}" ry="${n3(ry * 1.08)}" fill="#000" opacity="0.28"/>
+            <path d="${side}" fill="#1d1916"/>
+            <ellipse cx="${n3(cx)}" cy="${n3(cy - h)}" rx="${n3(rx)}" ry="${n3(ry)}" fill="#3b3430" stroke="#5d544d" stroke-width="0.03"/>
+            <ellipse cx="${n3(cx)}" cy="${n3(cy - h)}" rx="${n3(rx * 0.62)}" ry="${n3(ry * 0.62)}" fill="#2a2420"/>
+            <ellipse cx="${n3(cx)}" cy="${n3(cy - h - 0.07)}" rx="${n3(rx * 0.24)}" ry="${n3(ry * 0.24)}" fill="#4a423c"/>
+            <circle class="vac-led" cx="${n3(cx + rx * 0.55)}" cy="${n3(cy - h + 0.02)}" r="0.05"/>
+          </g>`,
+        at: [cx + rx + 0.45, cy - 0.55], house: true,
+      };
+    } };
     if (f.type === 'pendant') return { light: true, weight: 0.7, glow: [x, y, 4], label: t.label, draw(ctx) {
       if (ctx.house) return null;
       const p = pendant(x, y, H, H - 2.0, 0.6);

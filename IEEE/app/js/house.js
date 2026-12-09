@@ -212,7 +212,8 @@
     drawAdded();
     for (const o of outputs) {
       const id = roomOf(o), r = ROOMS[id], def = deviceOf(o, r);
-      const level = o.kind === 'dimmer' ? (o.level ?? 100) / 100 : 1, isOn = !!o.on && level > 0;
+      const level = o.kind === 'dimmer' || o.kind === 'rgb' ? (o.level ?? 100) / 100 : 1, isOn = !!o.on && level > 0;
+      if (def?.rgb) svg.style.setProperty(`--rgb-${o.id}`, o.color || '#ff4fa3');
       count[id] = (count[id] || 0) + 1;
       if (isOn) on[id] = (on[id] || 0) + 1;
       if (isOn && def?.light) lit[id] = (lit[id] || 0) + (def.weight ?? 1) * level;
@@ -248,7 +249,7 @@
       if (!def || !room) continue;
       if (def.light && def.glow) {
         const [cx, cy] = P(def.glow[0], def.glow[1]), rr = def.glow[2] * 1.3;
-        room.querySelector('.h-glows').insertAdjacentHTML('beforeend', `<g class="h-glow h-added" data-light="${o.id}"><ellipse cx="${n3(cx)}" cy="${n3(cy)}" rx="${n3(rr * C * 1.15)}" ry="${n3(rr * 0.62)}" fill="url(#hn-hglow)"/></g>`);
+        room.querySelector('.h-glows').insertAdjacentHTML('beforeend', `<g class="h-glow h-added" data-light="${o.id}"><ellipse cx="${n3(cx)}" cy="${n3(cy)}" rx="${n3(rr * C * 1.15)}" ry="${n3(rr * 0.62)}" fill="url(#${def.rgb ? `hn-rgbh-${o.id}` : 'hn-hglow'})"/></g>`);
       }
       const part = def.draw(ctx);
       if (part && part.house) room.insertAdjacentHTML('beforeend', `<g class="dev h-added" data-id="${o.id}">${part.body}</g>`);

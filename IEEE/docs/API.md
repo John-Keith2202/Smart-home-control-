@@ -6,6 +6,7 @@ The contract between the app and a node. Three things implement it and must stay
 | --- | --- |
 | `firmware/home-node` | a room node: DHT22, ceiling light, desk-lamp dimmer, fan |
 | `../IEEE Group 1/firmware/voice_light_app` | the IEEE Group 1 PCB: one 230 V lamp, BOOT button, on-chip voice |
+| `firmware/home-node-s3` | the IEEE Group 1 PCB as a whole-house node: every room's outputs, the RGB mood light, "Hey Nova" voice, appliances added from the app |
 | `mock-esp/server.mjs` | both, without hardware (`PROFILE=home` or `PROFILE=voice-light`) |
 
 Everything is JSON. Temperatures are °C, humidity is %, levels are 0–100, durations are seconds.
@@ -85,7 +86,8 @@ A node that lets people add appliances from the app also sends `"features": ["ap
   connection; `seen_ago_s` is only there for people who have left. Not kept across a restart.
   `actions` are that person's last 6 activations from their app, newest first: an output they switched
   (`kind: "output"`, `output`, `on`, and `level` when they set a dimmer's level) or an automation they
-  added, removed, paused or resumed (`kind: "automation"`, `op`, `name`, and `enabled` for `enable`).
+  added, removed, paused or resumed (`kind: "automation"`, `op`, `name`, and `enabled` for `enable`), or an
+  appliance they added, changed or removed (`kind: "appliance"`, `op`: `add`, `update` or `remove`, `name`).
   `action_count` counts all of them since the node started. Changes by voice, the button, an automation,
   or over HTTP aren't anyone's, so they aren't here. The app shows one card per person online.
 - `automations`: rules the node keeps (in flash, so they survive a restart) and runs itself, so they

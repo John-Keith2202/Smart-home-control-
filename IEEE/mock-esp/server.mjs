@@ -17,6 +17,8 @@
 // Zero dependencies (Node 18+).   node mock-esp/server.mjs            → http://localhost:8080
 //                                 PROFILE=voice-light node mock-esp/server.mjs
 // Other options (env): PORT=8080  LATENCY_MS=30 (delay on every reply)  NAME="Living room"
+//                      APPLIANCES=0  act out a board whose firmware can't store appliances (the app then keeps
+//                                    the devices people add on their phone)
 //
 // voice-light only, to act out what would happen at the board:
 //   in this terminal  w = "Hi ESP"   1 = "Turn on the light"   0 = "Turn off the light"
@@ -32,6 +34,7 @@ import { fileURLToPath } from 'node:url';
 const PORT = Number(process.env.PORT || 8080);
 const LATENCY_MS = Number(process.env.LATENCY_MS || 30);
 const PROFILE = process.env.PROFILE || 'home';
+const STORES_APPLIANCES = process.env.APPLIANCES !== '0';
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../app');
 const PROTO = 1;
 const HISTORY_INTERVAL_S = 30;   // same as the firmware: one sample every 30 s
@@ -125,8 +128,8 @@ function state() {
   if (VOICE) s.voice = voiceJson();
   s.people = people.map(personJson);
   s.automations = automations.map(automationJson);
-  s.features = ['appliances', ...(claude ? ['ai_commands'] : [])];   // appliances added from the app; commands Claude understands (below)
-  s.free_pins = freePins();
+  s.features = [...(STORES_APPLIANCES ? ['appliances'] : []), ...(claude ? ['ai_commands'] : [])];   // appliances added from the app; commands Claude understands (below)
+  if (STORES_APPLIANCES) s.free_pins = freePins();
   s.clock = { synced: true };      // the mock uses this computer's clock; a board learns it from NTP or from the app
   return s;
 }
@@ -302,24 +305,41 @@ function autoName(a) {
 
 // ---------------------------------------------------------------- appliances added from the app
 // The app can add an output to a room: one of the room's own fittings that isn't connected yet (by its id, e.g.
-// "stair_lights"), or a fixture placed on its floor ({ type, x, y } in room units). It drives a free GPIO, or no pin
-// yet ("pin": null: it is switched in the app only, until it's wired). Each remembers who added it.
-// A real board would keep these in flash; the firmware doesn't take them yet (docs/API.md).
+// "stair_lights"), or a fixture placed on its floor ({ type, x, y } in room units). It drives a free GPIO (the app
+// calls them ports), three for an RGB lamp (kind "rgb", pins [r, g, b]), or no pin yet ("pin": null: it is switched
+// in the app only, until it's wired). Each remembers who added it.
+// firmware/home-node-s3 does the same, kept in flash; firmware/home-node doesn't take them yet (docs/API.md).
 const ROOM_IDS = ['living', 'dining', 'kitchen', 'garage', 'hall', 'bed1', 'bed2', 'bed3', 'bath'];
-const FIXTURE_TYPES = ['pendant', 'lamp', 'strip', 'fan', 'socket'];
+const FIXTURE_TYPES = ['pendant', 'lamp', 'strip', 'rgblamp', 'vacuum', 'fan', 'socket'];
+const RGB_FIXTURES = ['rgblamp'];                        // these are colour lights: kind "rgb", three pins
 // output-capable pins: ESP32 (room node) without the strapping and flash pins; for the voice-light (ESP32-S3) an
 // assumed set beside the mic, relay, LED and BOOT pins (check the PCB before wiring)
 const OUTPUT_PINS = VOICE ? [4, 5, 6, 7, 15, 16, 17, 18] : [2, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33];
 const MAX_ADDED = 12;
-const freePins = () => OUTPUT_PINS.filter((p) => !outputs.some((o) => o.pin === p || o.pins?.includes(p)));
+const freePins = (except = null) => OUTPUT_PINS.filter((p) => !outputs.some((o) => o !== except && (o.pin === p || o.pins?.includes(p))));
+// the pins an appliance asks for: one pin or none; an RGB lamp three different ones, or none
+function checkPins(kind, a, except = null) {
+  const free = freePins(except);
+  if (kind === 'rgb') {
+    if (a.pins === null || a.pins === undefined) return { pin: null, pins: null };
+    const pins = Array.isArray(a.pins) ? a.pins.map(Number) : [];
+    if (pins.length !== 3 || new Set(pins).size !== 3) return { error: 'an RGB lamp needs three different ports: red, green and blue' };
+    if (!pins.every((p) => free.includes(p))) return { error: 'one of those ports isn\'t free any more' };
+    return { pin: pins[0], pins };
+  }
+  const pin = a.pin === null || a.pin === undefined ? null : Number(a.pin);
+  if (pin !== null && !free.includes(pin)) return { error: 'that port isn\'t free any more' };
+  return { pin };
+}
 let applianceSeq = 0;
 function checkAppliance(a) {
   const room = String(a?.room ?? '');
   if (!ROOM_IDS.includes(room)) return { error: `no room "${room}"` };
   const kind = a.kind === undefined ? 'switch' : a.kind;
-  if (kind !== 'switch' && kind !== 'dimmer') return { error: 'kind must be "switch" or "dimmer"' };
-  const pin = a.pin === null || a.pin === undefined ? null : Number(a.pin);
-  if (pin !== null && !freePins().includes(pin)) return { error: `GPIO ${a.pin} isn't free on this board` };
+  if (!['switch', 'dimmer', 'rgb'].includes(kind)) return { error: 'kind must be "switch", "dimmer" or "rgb"' };
+  if ((kind === 'rgb') !== RGB_FIXTURES.includes(a.fixture?.type)) return { error: kind === 'rgb' ? 'only an RGB lamp has a colour' : 'an RGB lamp is kind "rgb"' };
+  const wiring = checkPins(kind, a);
+  if (wiring.error) return wiring;
   let id, fixture;
   if (a.fixture) {
     const f = a.fixture;
@@ -334,7 +354,7 @@ function checkAppliance(a) {
   }
   const name = clean(a.name, 40);
   if (!name) return { error: 'give it a name' };
-  return { id, name, kind, pin, room, ...(fixture ? { fixture } : {}) };
+  return { id, name, kind, pin: wiring.pin, ...(wiring.pins ? { pins: wiring.pins } : {}), room, ...(fixture ? { fixture } : {}) };
 }
 function onAppliance(socket, msg) {
   const by = whoIs(socket);
@@ -342,9 +362,9 @@ function onAppliance(socket, msg) {
     if (outputs.filter((o) => o.added).length >= MAX_ADDED) return { ok: false, error: `The node holds ${MAX_ADDED} added appliances; remove one first` };
     const c = checkAppliance(msg.appliance);
     if (c.error) return { ok: false, error: c.error };
-    const o = { ...c, on: false, ...(c.kind === 'dimmer' ? { level: 100 } : {}), added: true, added_by: by, by: 'app', changedAt: Date.now() };
+    const o = { ...c, on: false, ...(c.kind !== 'switch' ? { level: 100 } : {}), ...(c.kind === 'rgb' ? { color: '#ff4fa3' } : {}), added: true, added_by: by, by: 'app', changedAt: Date.now() };
     outputs.push(o);
-    log(`appliance added by ${by}: ${o.name} in ${o.room}, ${o.pin === null ? 'not wired yet' : `GPIO ${o.pin}`}`);
+    log(`appliance added by ${by}: ${o.name} in ${o.room}, ${o.pin === null ? 'not wired yet' : `GPIO ${(o.pins || [o.pin]).join('/')}`}`);
     record(socket, { kind: 'appliance', op: 'add', name: o.name });
     broadcast({ type: 'state', state: state() });
     return { ok: true, id: o.id };
@@ -377,14 +397,16 @@ function updateAppliance(socket, id, a) {
   const only = (what) => ({ ok: false, error: `"${o.name}" is set in the node's config.h: only its name can change from the app (not its ${what})` });
   if (a.kind !== undefined && a.kind !== o.kind) {
     if (!o.added) return only('control');
+    if (o.kind === 'rgb' || a.kind === 'rgb') return { ok: false, error: 'an RGB lamp stays a colour light' };
     if (a.kind !== 'switch' && a.kind !== 'dimmer') return { ok: false, error: 'kind must be "switch" or "dimmer"' };
     next.kind = a.kind;
   }
-  if (a.pin !== undefined && a.pin !== o.pin) {
+  if (o.kind === 'rgb' ? a.pins !== undefined : a.pin !== undefined && a.pin !== o.pin) {
     if (!o.added) return only('wiring');
-    const pin = a.pin === null ? null : Number(a.pin);
-    if (pin !== null && !freePins().includes(pin)) return { ok: false, error: `GPIO ${a.pin} isn't free on this board` };
-    next.pin = pin;
+    const w = checkPins(o.kind, a, o);
+    if (w.error) return { ok: false, error: w.error };
+    next.pin = w.pin;
+    if (o.kind === 'rgb') next.pins = w.pins;
   }
   if (a.room !== undefined && a.room !== o.room) {
     if (!o.added) return only('room');
@@ -402,9 +424,10 @@ function updateAppliance(socket, id, a) {
   if (!Object.keys(next).length) return { ok: true };
   const was = o.name;
   Object.assign(o, next);
+  if (o.pins === null) delete o.pins;
   if (next.kind === 'dimmer' && o.level === undefined) o.level = 100;
   if (next.kind === 'switch') delete o.level;
-  const what = Object.keys(next).map((k) => ({ name: 'name', kind: 'control', pin: 'wiring', room: 'room', fixture: 'place' })[k]);
+  const what = Object.keys(next).map((k) => ({ name: 'name', kind: 'control', pin: 'wiring', pins: 'wiring', room: 'room', fixture: 'place' })[k]);
   log(`appliance changed by ${whoIs(socket)}: ${was}${o.name !== was ? ` → ${o.name}` : ''} (${[...new Set(what)].join(', ')})`);
   record(socket, { kind: 'appliance', op: 'update', name: o.name });
   broadcast({ type: 'state', state: state() });
@@ -655,7 +678,7 @@ function onMessage(socket, text) {
   }
   if (msg.type === 'identify') return identify(socket, msg);
   if (msg.type === 'automation') return send(socket, { type: 'ack', req: msg.req, ...onAutomation(socket, msg) });
-  if (msg.type === 'appliance') return send(socket, { type: 'ack', req: msg.req, ...onAppliance(socket, msg) });
+  if (msg.type === 'appliance') return send(socket, { type: 'ack', req: msg.req, ...(STORES_APPLIANCES ? onAppliance(socket, msg) : { ok: false, error: 'this node can\'t store appliances' }) });
   send(socket, { type: 'error', req: msg.req, error: `unknown type "${msg.type}"` });
 }
 

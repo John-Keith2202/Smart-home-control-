@@ -127,7 +127,8 @@
     lit = 0;
     for (const { o, def } of known) {
       const g = svg.querySelector(`.dev[data-id="${o.id}"]`);
-      const level = o.kind === 'dimmer' ? (o.level ?? 100) / 100 : 1;
+      const level = o.kind === 'dimmer' || o.kind === 'rgb' ? (o.level ?? 100) / 100 : 1;
+      if (def.rgb) svg.style.setProperty(`--rgb-${o.id}`, o.color || '#ff4fa3');     // its light, in its colour
       const on = !!o.on && level > 0;
       const strength = on ? 0.3 + 0.7 * level : 0;
       if (on && def.light) lit += (def.weight ?? 1) * level;

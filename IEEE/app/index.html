@@ -253,10 +253,12 @@
             </div>
           </div>
 
-          <!-- adding an appliance: takes the readout's place while it's open (js/app.js) -->
+          <!-- adding a device: takes the readout's place while it's open (js/app.js) -->
           <form class="readout add-form" data-bind="addForm" hidden novalidate aria-labelledby="add-h">
-            <p class="readout-title" id="add-h" data-bind="addTitle">Add an appliance</p>
+            <p class="readout-title" id="add-h" data-bind="addTitle">Add a device</p>
             <div class="add-details" data-bind="addDetails">
+              <label class="f-label" for="add-room">Room</label>
+              <select class="input" id="add-room" name="room" data-bind="addRoom"></select>
               <fieldset class="add-what">
                 <legend class="f-label">What is it?</legend>
                 <div class="what-grid" data-bind="addWhat"></div>
@@ -268,11 +270,19 @@
                   <label class="f-label" for="add-kind">Control</label>
                   <select class="input" id="add-kind" name="kind"><option value="switch">On and off</option><option value="dimmer">Dimmable</option></select>
                 </div>
-                <div>
-                  <label class="f-label" for="add-pin">Wired to</label>
+                <div data-bind="addPortWrap">
+                  <label class="f-label" for="add-pin">Port</label>
                   <select class="input" id="add-pin" name="pin" aria-describedby="add-pin-note"></select>
                 </div>
               </div>
+              <fieldset class="add-rgb" data-bind="addRgbWrap" hidden>
+                <legend class="f-label">Ports: red, green, blue</legend>
+                <div class="rgb-ports">
+                  <select class="input" name="pin_r" aria-label="Red port" aria-describedby="add-pin-note"></select>
+                  <select class="input" name="pin_g" aria-label="Green port" aria-describedby="add-pin-note"></select>
+                  <select class="input" name="pin_b" aria-label="Blue port" aria-describedby="add-pin-note"></select>
+                </div>
+              </fieldset>
               <p class="add-note" id="add-pin-note" data-bind="addPinNote"></p>
             </div>
             <p class="add-hint" data-bind="addHint" hidden></p>
@@ -294,13 +304,13 @@
             <h2 class="page-title" id="appl-h">Appliances</h2>
             <p class="page-sub" data-bind="applSub">Everything the node switches, room by room.</p>
           </div>
-          <button class="btn primary appl-add" type="button" data-bind="applAdd" aria-expanded="false" aria-controls="appl-rooms" hidden>
+          <button class="btn primary appl-add" type="button" data-bind="applAdd" aria-expanded="false" aria-controls="appl-rooms">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            Add an appliance
+            Add a device
           </button>
         </div>
         <div class="appl-rooms card" id="appl-rooms" data-bind="applRooms" hidden>
-          <p class="appl-rooms-q">Which room is it going in?</p>
+          <p class="appl-rooms-q">Which room is the new device going in?</p>
           <div class="appl-room-grid" data-bind="applRoomGrid"></div>
         </div>
         <div class="appl-list" data-bind="applList"></div>
