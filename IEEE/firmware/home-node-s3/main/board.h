@@ -26,7 +26,7 @@
 // Only GPIO 8 (the relay) is wired on the PCB. The others are free pads on the ESP32-S3 module: solder a
 // wire to them for an LED (with a resistor) or a relay module. Never use 0, 3, 45, 46 (strapping),
 // 19/20 (USB), 26-37 (flash and PSRAM), 38/40/42 (microphone) or 21 (status LED).
-// The matrix, RGB LED and buzzer use 11-13, 1, 2, 14 and 47 (below).
+// The matrix, RGB LED and buzzer use 11-13, 1, 2, 14 and 47 (below); the nook under the stairs 39 and 48.
 //
 // activeLow: true for relay modules that switch on when their input is LOW (most cheap ones);
 //            false for the PCB's relay, an LED to GND, or a MOSFET.
@@ -35,14 +35,15 @@
 // The app can rename any of these, and add more appliances on the pins in ADDABLE_PINS (below); both are kept
 // in flash. Appliances added from the app are voice-controlled by their name when it is words only.
 enum OutputKind : uint8_t { KIND_SWITCH, KIND_DIMMER, KIND_RGB };
+#define NOT_WIRED -1   // an output with no pin yet: it switches in the app, by voice and in automations only
 
 struct OutputConfig {
   const char* id;     // the API's id; these are the ones the app draws in their room (docs/API.md)
   const char* name;   // shown in the app
   OutputKind  kind;
-  uint8_t     pin;    // the RGB LED: its red pin (all three are RGB_PIN_R/G/B below)
+  int8_t      pin;    // the RGB LED: its red pin (all three are RGB_PIN_R/G/B below); NOT_WIRED: none yet
   bool        activeLow;   // the RGB LED: true for a common-anode LED
-  const char* room;   // living, dining, kitchen, garage, hall, bed1, bed2, bed3, bath
+  const char* room;   // living, dining, kitchen, garage, hall, bed1, bed2, bed3, bath, outside (the front)
   const char* say;
   bool        on;     // state at boot
   uint8_t     level;  // 0-100, dimmers and the RGB LED (its brightness)
@@ -67,11 +68,18 @@ static const OutputConfig OUTPUTS_CONFIG[] = {
   { "kitchen_light", "Island lights",     KIND_SWITCH, 7,         false, "kitchen", "kitchen light",     false, 0 },
   { "garage_light",  "Garage light",      KIND_SWITCH, 15,        false, "garage",  "garage light",      false, 0 },
   { "stair_lights",  "Step lights",       KIND_SWITCH, 16,        false, "hall",    "stair lights",      false, 0 },
+  // the reading nook under the stairs (the hang-out zone): an LED strip along its top, washing the back wall
+  // (PWM dimmer), and two brass reading lights over the seat
+  { "nook_light",    "Nook LED strip",    KIND_DIMMER, NOT_WIRED,        false, "hall",    "nook light",        false, 70 },
+  { "nook_lamps",    "Reading lights",    KIND_SWITCH, NOT_WIRED,        false, "hall",    "reading lights",    false, 0 },
   { "bed1_light",    "Bedside lamps",     KIND_SWITCH, 17,        false, "bed1",    "bedroom one light", false, 0 },
   { "bed2_light",    "Ceiling light",     KIND_SWITCH, 18,        false, "bed2",    "bedroom two light", false, 0 },
   { "bed3_light",    "Ceiling light",     KIND_SWITCH, 9,         false, "bed3",    "bedroom three light", false, 0 },
   { "bath_light",    "Bathroom light",    KIND_SWITCH, 10,        false, "bath",    "bathroom light",    false, 0 },
   { "rgb",           "Mood light",        KIND_RGB,    RGB_PIN_R, RGB_COMMON_ANODE, "living", "mood light", false, 100 },
+  // the security lamp under the carport slab, over the cars. No pin is free: give it one (a relay module for a mains
+  // floodlight) when you drop an output above you haven't wired
+  { "carport_light", "Carport security lamp", KIND_SWITCH, NOT_WIRED, false, "outside", "carport lamp", false, 0 },
 };
 static const size_t CONFIG_COUNT = sizeof(OUTPUTS_CONFIG) / sizeof(OUTPUTS_CONFIG[0]);
 static const size_t BUTTON_OUTPUT = 0;   // the BOOT button toggles the first output, the PCB's relay
@@ -81,25 +89,40 @@ static const size_t BUTTON_OUTPUT = 0;   // the BOOT button toggles the first ou
 // uses aren't offered. Drop an output above that you haven't wired to free its pin. An appliance can also be
 // added "not wired yet": it then switches in the app (and by voice, and in automations) only.
 #define MAX_ADDED 12
-static const uint8_t ADDABLE_PINS[] = { 4, 5, 6, 7, 9, 10, 15, 16, 17, 18, 39, 41, 48 };
+static const uint8_t ADDABLE_PINS[] = { 4, 5, 6, 7, 9, 10, 15, 16, 17, 18 };   // 41: the DHT22, 39/48: the BH1750. Only free ones are offered
 
 // ----------------------------------------------------------------- MAX7219 8x8 dot matrix (VCC 5 V, GND shared)
 #define MATRIX_DIN   11
 #define MATRIX_CLK   12
 #define MATRIX_CS    13
 #define MATRIX_MODULES 1                 // 4 for a 4-in-1 board
-#define MATRIX_ROTATE  0                 // 0-3 (×90°): change if "HEY NOVA" scrolls sideways at boot
+#define MATRIX_ROTATE  1                 // quarter turns clockwise, 0-3: change if "HEY NOVA" scrolls sideways at boot
 #define MATRIX_FLIP    false             // true if the letters come out mirrored
 #define MATRIX_REVERSE_CHAIN false       // several modules: true if the text runs in the wrong order across them
 #define MATRIX_BRIGHTNESS      6         // 0-15, while it shows something
-#define MATRIX_IDLE_BRIGHTNESS 1         // 0-15, the little house
+#define MATRIX_IDLE_BRIGHTNESS 1         // 0-15, the face at rest
+
+// ----------------------------------------------------------------- party mode ("Hey Nova, start the party", or hold BOOT)
+#define PARTY_MS       (5 * 60 * 1000UL) // it stops by itself after 5 minutes
+#define PARTY_HOLD_MS  800               // hold BOOT this long to start or stop it (a short press switches the light)
 
 // ----------------------------------------------------------------- active buzzer (through an NPN transistor; HIGH = sound)
 #define BUZZER_PIN   47
 #define BUZZER_ON    true                // false: silent
 
-// Still free: 39, 41 (a DHT22 later), 48.
+// Still free: none (41 is the DHT22). Drop an output above you haven't wired to free its pin for the app.
+
+// ----------------------------------------------------------------- sensors (optional; see sensors.h for the wiring)
+#define DHT_PIN          41              // DHT22 data; -1: none. "Hey Nova, what's the temperature"
+#define BH1750_SDA       39              // BH1750 light sensor (lux) on I2C; -1: none. Was the nook strip's pin
+#define BH1750_SCL       48              // ... was the reading lights' pin (both are "not wired" now: app-only)
+#define THEME_DARK_BELOW_LUX   30        // the app goes dark below this many lux in the room ...
+#define THEME_LIGHT_ABOVE_LUX  80        // ... and light above this; in between it stays as it is
+#define LIGHT_SENSOR_PIN -1              // an LDR on an ADC1 pin (1-10); -1: none, so "how bright is it" tells
+                                         // the lighting level of the house
 
 // ----------------------------------------------------------------- voice
+#define VOICE_LUGANDA  true            // the Luganda commands (IEEE/tools/luganda/phrases.txt → luganda.h)
+#define VOICE_ENGLISH  false           // the English ones too ("turn on the kitchen light", party, questions...)
 #define WAKE_WORD "Hey Nova"             // set by CONFIG_SR_WN_WN10_HEYNOVA in sdkconfig.defaults
 #define TELEMETRY_MS 2000

@@ -1,0 +1,320 @@
+{
+  "entries": {
+    "cmd-1796839554646": {
+      "key": "cmd-1796839554646",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE && cat app/js/intent.js && cat README.md | head -150 && ls tools docs && cat package.json\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:05:54.646Z",
+      "lastAccessed": "2026-12-09T18:05:54.646Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:05:54.646Z"
+    },
+    "cmd-1796839556618": {
+      "key": "cmd-1796839556618",
+      "value": "{\"command\":\"grep -rn -i \\\"stair\\\\|hang\\\\|nook\\\\|under\\\" app/js/*.js mock-esp/server.mjs | grep -v \\\"undefined\\\" | cut -c1-260 | head -120\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:05:56.618Z",
+      "lastAccessed": "2026-12-09T18:05:56.618Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:05:56.618Z"
+    },
+    "cmd-1796839633634": {
+      "key": "cmd-1796839633634",
+      "value": "{\"command\":\"sed -n 770,790p app/js/app.js; sed -n 1025,1050p app/js/app.js; sed -n 2095,2200p app/js/app.js\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:07:13.634Z",
+      "lastAccessed": "2026-12-09T18:07:13.634Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:07:13.634Z"
+    },
+    "cmd-1796839639459": {
+      "key": "cmd-1796839639459",
+      "value": "{\"command\":\"sed -n 700,861p app/js/rooms.js\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:07:19.459Z",
+      "lastAccessed": "2026-12-09T18:07:19.459Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:07:19.459Z"
+    },
+    "cmd-1796839652803": {
+      "key": "cmd-1796839652803",
+      "value": "{\"command\":\"sed -n 220,265p app/css/app.css; grep -n \\\"strip\\\\b\\\\|function strip\\\\|function pool\\\\|function pendant\\\\|hn-up\\\\|hn-halo\\\\|hn-down\\\" app/js/iso.js | head; grep -n \\\"nook\\\\|stair\\\" app/js/house.js app/js/exterior.js app/js/app.js | head -30\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:07:32.803Z",
+      "lastAccessed": "2026-12-09T18:07:32.803Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:07:32.803Z"
+    },
+    "cmd-1796839661503": {
+      "key": "cmd-1796839661503",
+      "value": "{\"command\":\"sed -n 55,135p mock-esp/server.mjs; sed -n 482,560p mock-esp/server.mjs\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:07:41.503Z",
+      "lastAccessed": "2026-12-09T18:07:41.503Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:07:41.503Z"
+    },
+    "cmd-1796839900157": {
+      "key": "cmd-1796839900157",
+      "value": "{\"command\":\"python3 - <<'EOF'\\np='app/js/intent.js'; s=open(p).read()\\na=\\\"\\\"\\\"      if (verb?.rel && level == null && pick.length > 1) {\\\"\\\"\\\"\\nb=\\\"\\\"\\\"      if (verb?.rel && level != null && pick.length > 1 && pick.some((o) => o.kind === 'dimmer' || o.kind === 'rgb')) {\\n        pick = pick.filter((o) => o.kind === 'dimmer' || o.kind === 'rgb');   // \\\"dim the nook to 40\\\": the ones that dim\\n      }\\n      if (verb?.rel && level == null && pick.length > 1) {\\\"\\\"\\\"\\nassert s.count(a)==1; s=s.replace(a,b)\\na=\\\"\\\"\\\"//   Intent.parse(\\\"dim the nook to 40 and turn off the fan\\\", { outputs, rooms, roomId, now })\\\"\\\"\\\"\\nb=\\\"\\\"\\\"//   Intent.parse(\\\"dim the nook to 40 and turn off the fan\\\", { outputs, rooms, roomId, now, sensors })\\\"\\\"\\\"\\nassert s.count(a)==1; s=s.replace(a,b)\\nopen(p,'w').write(s)\\np='app/js/app.js'; s=open(p).read()\\na=\\\"\\\"\\\"    const ctx = { outputs: S().outputs, rooms: roomNames, roomId: view?.name === 'room' ? roomId : null, now: new Date() };\\\"\\\"\\\"\\nb=\\\"\\\"\\\"    const ctx = { outputs: S().outputs, rooms: roomNames, roomId: view?.name === 'room' ? roomId : null, now: new Date(), sensors: S().sensors };\\\"\\\"\\\"\\nassert s.count(a)==1; s=s.replace(a,b)\\na=\\\"\\\"\\\"  const DOES = { on: 'Switch on', off: 'Switch off', toggle: 'Toggle' };\\\"\\\"\\\"\\nb=\\\"\\\"\\\"  const DOES = { on: 'Switch on', off: 'Switch off', toggle: 'Toggle', ask: 'Ask', fun: 'Just for fun' };\\\"\\\"\\\"\\nassert s.count(a)==1; s=s.replace(a,b)\\nopen(p,'w').write(s)\\nEOF\\nsed -i \\\"s/\\\\['bath_light','Bathroom light','switch','bath'\\\\],\\\\['stair_lights','Step lights','switch','hall'\\\\],\\\\['nook_light','Nook LED strip','dimmer','hall'\\\\],/['bath_light','Bathroom light','switch','bath'],['stair_lights','Step lights','switch','hall'],['nook_light','Nook LED strip','dimmer','hall'],['nook_lamps','Reading lights','switch','hall'],/\\\" /tmp/claude-1000/s/097771273338/scratchpad/probe.mjs\\nnode /tmp/claude-1000/s/097771273338/scratchpad/probe.mjs \\\"turn on the living room light | turn on the lamp | turn on the desk lamp | turn on the bedroom two light | turn on the bedroom 2 lights | dim the nook to 40 | tur …[truncated]\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:11:40.157Z",
+      "lastAccessed": "2026-12-09T18:11:40.157Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:11:40.157Z"
+    },
+    "cmd-1796839929558": {
+      "key": "cmd-1796839929558",
+      "value": "{\"command\":\"python3 - <<'EOF'\\np='app/js/intent.js'; s=open(p).read()\\na=\\\"\\\"\\\"      const single = /\\\\\\\\b(the|a|that) (light|lamp|bulb|strip)\\\\\\\\b/.test(c) && !everything && !/\\\\\\\\b(lights|lamps|both)\\\\\\\\b/.test(c);\\n      if (single && pick.length > 1) {\\\"\\\"\\\"\\nb=\\\"\\\"\\\"      const single = /\\\\\\\\b(the|a|that) (light|lamp|bulb|strip)\\\\\\\\b/.test(c) && !everything && !/\\\\\\\\b(lights|lamps|both)\\\\\\\\b/.test(c);\\n      const main = pick.filter(isMain);\\n      if (single && pick.length > 1 && main.length === 1 && /\\\\\\\\blight\\\\\\\\b/.test(c)) pick = main;   // \\\"the light\\\" in the living room: its ceiling light\\n      if (single && pick.length > 1) {\\\"\\\"\\\"\\nassert s.count(a)==1; s=s.replace(a,b); open(p,'w').write(s)\\nEOF\\nhead -20 tools/bundle-app.mjs\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:12:09.558Z",
+      "lastAccessed": "2026-12-09T18:12:09.558Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:12:09.558Z"
+    },
+    "cmd-1796839939002": {
+      "key": "cmd-1796839939002",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE/firmware/home-node-s3/main && python3 - <<'EOF'\\np='board.h'; s=open(p).read()\\ndef rep(a,b):\\n    global s\\n    assert s.count(a)==1,(a,s.count(a)); s=s.replace(a,b)\\nrep(\\\"\\\"\\\"  { \\\"stair_lights\\\",  \\\"Step lights\\\",       KIND_SWITCH, 16,        false, \\\"hall\\\",    \\\"stair lights\\\",      false, 0 },\\n\\\"\\\"\\\", \\\"\\\"\\\"  { \\\"stair_lights\\\",  \\\"Step lights\\\",       KIND_SWITCH, 16,        false, \\\"hall\\\",    \\\"stair lights\\\",      false, 0 },\\n  // the reading nook under the stairs (the hang-out zone): an LED strip along its top, washing the back wall\\n  // (PWM dimmer), and two brass reading lights over the seat\\n  { \\\"nook_light\\\",    \\\"Nook LED strip\\\",    KIND_DIMMER, 39,        false, \\\"hall\\\",    \\\"nook light\\\",        false, 70 },\\n  { \\\"nook_lamps\\\",    \\\"Reading lights\\\",    KIND_SWITCH, 48,        false, \\\"hall\\\",    \\\"reading lights\\\",    false, 0 },\\n\\\"\\\"\\\")\\nrep(\\\"\\\"\\\"// The matrix, RGB LED and buzzer use 11-13, 1, 2, 14 and 47 (below).\\\"\\\"\\\",\\n\\\"\\\"\\\"// The matrix, RGB LED and buzzer use 11-13, 1, 2, 14 and 47 (below); the nook under the stairs 39 and 48.\\\"\\\"\\\")\\nrep(\\\"\\\"\\\"// Still free: 39, 48.\\\"\\\"\\\", \\\"\\\"\\\"// Still free: none (41 is the DHT22). Drop an output above you haven't wired to free its pin for the app.\\\"\\\"\\\")\\nrep(\\\"\\\"\\\"static const uint8_t ADDABLE_PINS[] = { 4, 5, 6, 7, 9, 10, 15, 16, 17, 18, 39, 48 };   // 41: the DHT22\\\"\\\"\\\",\\n\\\"\\\"\\\"static const uint8_t ADDABLE_PINS[] = { 4, 5, 6, 7, 9, 10, 15, 16, 17, 18, 39, 48 };   // 41: the DHT22. Only free ones are offered\\\"\\\"\\\")\\nopen(p,'w').write(s)\\nEOF\\ngrep -n \\\"PWM\\\\|channel\\\" board.h ../README.md | head\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:12:19.002Z",
+      "lastAccessed": "2026-12-09T18:12:19.002Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:12:19.002Z"
+    },
+    "cmd-1796840057102": {
+      "key": "cmd-1796840057102",
+      "value": "{\"command\":\"D=/tmp/claude-1000/s/097771273338/scratchpad/matrix-sim; mkdir -p $D/stub && cd $D && cat > stub/Arduino.h <<'EOF'\\n#pragma once\\n#include <stdint.h>\\n#include <string.h>\\n#include <stdlib.h>\\n#include <stdio.h>\\n#include <math.h>\\n#define HIGH 1\\n#define LOW 0\\n#define OUTPUT 1\\n#define INPUT 0\\n#define MSBFIRST 1\\nextern uint32_t fakeNow;\\nstatic inline uint32_t millis() { return fakeNow; }\\nstatic inline void pinMode(int, int) {}\\nstatic inline void digitalWrite(int, int) {}\\nstatic inline void shiftOut(int, int, int, uint8_t) {}\\nstatic inline long random(long a, long b) { return a + rand() % (b - a); }\\nEOF\\ncat > sim.cpp <<'EOF'\\n#include \\\"Arduino.h\\\"\\nuint32_t fakeNow = 1;\\n#include \\\"matrix.h\\\"\\nusing namespace matrix;\\nstatic void frame(const char* tag) {\\n  printf(\\\"-- %s t=%u mode=%d\\\\n\\\", tag, fakeNow, (int)mode);\\n  for (int y = 0; y < 8; y++) { for (int x = 0; x < W; x++) putchar(fb[x] >> y & 1 ? '#' : '.'); putchar('\\\\n'); }\\n}\\nstatic void run(uint32_t ms, const char* tag, bool all = false) {\\n  uint8_t last[W]; memcpy(last, fb, W);\\n  for (uint32_t k = 0; k < ms; k += 10) { fakeNow += 10; loop(); if (all && memcmp(last, fb, W)) { frame(tag); memcpy(last, fb, W); } }\\n}\\nint main(int argc, char** argv) {\\n  const char* what = argc > 1 ? argv[1] : \\\"scroll\\\";\\n  begin(); setWifi(WIFI_OK, \\\"\\\"); setAnyOn(true);\\n  if (!strcmp(what, \\\"scroll\\\")) { run(1200, \\\"wink\\\"); run(700, \\\"scroll\\\", true); return 0; }\\n  run(20000, \\\"boot\\\");                   // intro and Wi-Fi news over\\n  if (!strcmp(what, \\\"steps\\\")) { showChange(\\\"hall\\\", \\\"stair_lights\\\", true, LOOK_STEPS); run(2700, \\\"steps on\\\", true); showChange(\\\"hall\\\", \\\"stair_lights\\\", false, LOOK_STEPS); run(2700, \\\"steps off\\\", true); }\\n  if (!strcmp(what, \\\"strip\\\")) { showChange(\\\"hall\\\", \\\"nook_light\\\", true, LOOK_STRIP); run(1500, \\\"strip on\\\", true); showChange(\\\"hall\\\", \\\"nook_light\\\", false, LOOK_STRIP); run(2700, \\\"strip off\\\", true); }\\n  if (!strcmp(what, \\\"spot\\\")) { showChange(\\\"hall\\\", \\\"nook_lamps\\\", true, LOOK_SPOT); run(1800, \\\"spot on\\\", true); showChange(\\\"hall\\\", \\\"nook_lamp …[truncated]\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:14:17.102Z",
+      "lastAccessed": "2026-12-09T18:14:17.102Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:14:17.102Z"
+    },
+    "cmd-1796840061705": {
+      "key": "cmd-1796840061705",
+      "value": "{\"command\":\"cd /tmp/claude-1000/s/097771273338/scratchpad/matrix-sim && ./sim steps | awk '/^--/{n++} n<=12 || (n>=22 && n<=32)' | paste -d' ' - - - - - - - - - | head -40\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:14:21.705Z",
+      "lastAccessed": "2026-12-09T18:14:21.705Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:14:21.705Z"
+    },
+    "cmd-1796840629438": {
+      "key": "cmd-1796840629438",
+      "value": "{\"command\":\"grep -n \\\"document\\\\|window\\\\.\\\" app/js/iso.js | head; grep -n \\\"ROOM_IDS\\\\|FIXTURE_TYPES\\\" firmware/home-node-s3/main/main.cpp | head -3; grep -n \\\"^const ROOMS\\\\|validRoom\\\\|ROOM_IDS\\\\|FIXTURE\\\" mock-esp/server.mjs | head\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:23:49.438Z",
+      "lastAccessed": "2026-12-09T18:23:49.438Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:23:49.438Z"
+    },
+    "cmd-1796840693359": {
+      "key": "cmd-1796840693359",
+      "value": "{\"command\":\"python3 - <<'EOF'\\np='tools/test-commands.mjs'; s=open(p).read()\\ndef rep(a,b):\\n    global s\\n    assert s.count(a)==1,(a[:60],s.count(a)); s=s.replace(a,b)\\nrep(\\\"\\\"\\\"const mock = [...mockSrc.matchAll(/\\\\\\\\{ id: '([^']+)', name: '([^']+)', kind: '(\\\\\\\\w+)'[^}]*room: '(\\\\\\\\w+)'[^}]*\\\\\\\\}/g)]\\n  .map((m) => ({ id: m[1], name: m[2], kind: m[3], room: m[4], on: false, ...(m[3] !== 'switch' ? { level: 60 } : {}) }))\\n  .filter((o, i, a) => a.findIndex((x) => x.id === o.id) === i && o.id !== 'lamp' || o.kind === 'dimmer');   // the house, not the voice-light profile\\nconst MOCK_ROOMS = strList(mockSrc.replace(/const ROOM_IDS = \\\\\\\\[/, 'ROOM_IDS[] = {').replace(/\\\\\\\\];\\\\\\\\nconst FIXTURE/, '}\\\\\\\\nconst FIXTURE'), 'ROOM_IDS');\\\"\\\"\\\",\\n\\\"\\\"\\\"const mockHouse = mockSrc.match(/const outputs = \\\\\\\\(VOICE[\\\\\\\\s\\\\\\\\S]*?\\\\\\\\n  : \\\\\\\\[([\\\\\\\\s\\\\\\\\S]*?)\\\\\\\\n    \\\\\\\\]\\\\\\\\)/)[1];   // the house, not the voice-light profile\\nconst mock = [...mockHouse.matchAll(/\\\\\\\\{ id: '([^']+)', name: '([^']+)', kind: '(\\\\\\\\w+)'[^}]*room: '(\\\\\\\\w+)'[^}]*\\\\\\\\}/g)]\\n  .map((m) => ({ id: m[1], name: m[2], kind: m[3], room: m[4], on: false, ...(m[3] !== 'switch' ? { level: 60 } : {}) }));\\nconst MOCK_ROOMS = [...(mockSrc.match(/const ROOM_IDS = \\\\\\\\[([^\\\\\\\\]]*)\\\\\\\\]/)?.[1] || '').matchAll(/'([^']+)'/g)].map((m) => m[1]);\\\"\\\"\\\")\\nrep(\\\"\\\"\\\"  ['lights off', null, 'kitchen_light:off stair_lights:off'.split(' ').concat([]).join(' '), 'lightsOff'],\\\"\\\"\\\",\\n\\\"\\\"\\\"  ['lights off', null, 'light:off lamp:off rgb:off dining_light:off kitchen_light:off garage_light:off bed1_light:off bed2_light:off bed2_lamp:off bed3_light:off bath_light:off stair_lights:off nook_light:off nook_lamps:off security_lights:off'],\\n  ['good night', null, 'kitchen_light:off stair_lights:off'],\\\"\\\"\\\")\\nrep(\\\"\\\"\\\"for (const [text, room, want, special] of T) {\\\"\\\"\\\", \\\"\\\"\\\"for (const [text, room, want] of T) {\\\"\\\"\\\")\\nrep(\\\"\\\"\\\"  const exp = special === 'lightsOff'\\n    ? house.filter((o) => /light|lamp|strip/i.test(`${o.id} ${o.name}`) || o.kind !== 'switch').filter((o) => !/door/.test(o.id)).map((o) => `${o.id}:off`).sort().join(' ')\\n    : wa …[truncated]\",\"exitCode\":1,\"success\":false}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:24:53.359Z",
+      "lastAccessed": "2026-12-09T18:24:53.359Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:24:53.359Z"
+    },
+    "cmd-1796840697100": {
+      "key": "cmd-1796840697100",
+      "value": "{\"command\":\"python3 - <<'EOF'\\np='tools/test-commands.mjs'; s=open(p).read()\\na=\\\"\\\"\\\"const win = {};\\nconst sandbox = vm.createContext({ window: win, matchMedia: () => ({ matches: false }), console });\\\"\\\"\\\"\\nb=\\\"\\\"\\\"const sandbox = vm.createContext({ matchMedia: () => ({ matches: false }), console });\\nconst win = sandbox.window = sandbox;             // in the browser, window is the global object\\\"\\\"\\\"\\nassert s.count(a)==1; s=s.replace(a,b); open(p,'w').write(s)\\nEOF\\nnode tools/test-commands.mjs\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:24:57.100Z",
+      "lastAccessed": "2026-12-09T18:24:57.100Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:24:57.100Z"
+    },
+    "cmd-1796840737052": {
+      "key": "cmd-1796840737052",
+      "value": "{\"command\":\"S=/tmp/claude-1000/s/097771273338/scratchpad; sed 's/const isMain = (o) => o.id/const isMain = (o) => false \\\\&\\\\& o.id/; s/window.Intent = { parse, normalize };/window.Intent = { parse, normalize, namedIn, roomsIn, zoneIn };/' app/js/intent.js > $S/intent-dbg.js && node -e \\\"\\nconst vm=require('vm'),fs=require('fs');const c={};c.window=c;vm.createContext(c);vm.runInContext(fs.readFileSync('$S/intent-dbg.js','utf8'),c);\\nconst outs=[['light','Ceiling light','switch','living'],['lamp','Surround lighting','dimmer','living'],['rgb','Mood light','rgb','living']].map(([id,name,kind,room])=>({id,name,kind,room}));\\nconst n=c.Intent.namedIn('turn on the living room light',outs);console.log(n.map(o=>o.id),n.best)\\\"\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:25:37.052Z",
+      "lastAccessed": "2026-12-09T18:25:37.052Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:25:37.052Z"
+    },
+    "cmd-1796840744716": {
+      "key": "cmd-1796840744716",
+      "value": "{\"command\":\"S=/tmp/claude-1000/s/097771273338/scratchpad; grep -n \\\"isMain\\\" $S/intent-dbg.js; node -e \\\"\\nconst vm=require('vm'),fs=require('fs');const c={};c.window=c;vm.createContext(c);vm.runInContext(fs.readFileSync('$S/intent-dbg.js','utf8'),c);\\nconst outs=[['light','Ceiling light','switch','living'],['lamp','Surround lighting','dimmer','living'],['rgb','Mood light','rgb','living']].map(([id,name,kind,room])=>({id,name,kind,room,on:false}));\\nconsole.log(JSON.stringify(c.Intent.parse('turn on the living room light',{outputs:outs,rooms:{living:'Living room'}}).actions))\\\"\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:25:44.716Z",
+      "lastAccessed": "2026-12-09T18:25:44.716Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:25:44.716Z"
+    },
+    "cmd-1796840863185": {
+      "key": "cmd-1796840863185",
+      "value": "{\"command\":\"python3 - <<'EOF'\\np='app/js/rooms.js'; s=open(p).read()\\na=\\\"\\\"\\\"          at: [kx + 0.75, ky - 0.35],\\\"\\\"\\\"\\nb=\\\"\\\"\\\"          at: (() => { const [x, y] = P(SW, 6.3, 1.3); return [x + 0.45, y + 0.1]; })(),   // the low end of the nook, clear of the strip's\\\"\\\"\\\"\\nassert s.count(a)==1; s=s.replace(a,b); open(p,'w').write(s)\\nEOF\\nS=/tmp/claude-1000/s/097771273338/scratchpad; node $S/shot.mjs $S && python3 -c \\\"\\nfrom PIL import Image\\nim=Image.open('$S/hall-all.png'); w,h=im.size; im.crop((int(w*0.35),int(h*0.3),int(w*0.68),int(h*0.78))).resize((int(w*0.33*2.4),int(h*0.48*2.4))).save('$S/hall-all-zoom.png')\\nim=Image.open('$S/hall-pouring.png'); im.crop((int(w*0.35),int(h*0.3),int(w*0.68),int(h*0.78))).resize((int(w*0.33*2.4),int(h*0.48*2.4))).save('$S/hall-pour-zoom.png')\\\"\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:27:43.185Z",
+      "lastAccessed": "2026-12-09T18:27:43.185Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:27:43.185Z"
+    },
+    "cmd-1796840892392": {
+      "key": "cmd-1796840892392",
+      "value": "{\"command\":\"pkill -f \\\"mock-esp/server.mjs\\\" ; echo done\",\"exitCode\":144,\"success\":false}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:28:12.392Z",
+      "lastAccessed": "2026-12-09T18:28:12.392Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:28:12.392Z"
+    },
+    "cmd-1796840931898": {
+      "key": "cmd-1796840931898",
+      "value": "{\"command\":\"cat /tmp/claude-1000/-home-keith-Desktop-Demo/24c7c408-9bb7-4397-bc22-c05509012c6c/tasks/bx0nq9159.output; pgrep -f \\\"idf.py build\\\" >/dev/null && echo running || echo finished\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:28:51.898Z",
+      "lastAccessed": "2026-12-09T18:28:51.898Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:28:51.898Z"
+    },
+    "cmd-1796841011058": {
+      "key": "cmd-1796841011058",
+      "value": "{\"command\":\"python3 - <<'EOF'\\ndef edit(p, pairs):\\n    s=open(p).read()\\n    for a,b in pairs:\\n        assert s.count(a)==1,(p,a[:70],s.count(a)); s=s.replace(a,b)\\n    open(p,'w').write(s)\\n\\nedit('app/js/app.js', [(\\\"\\\"\\\"  // wake word, command heard, back to waiting: the state that follows carries the truth, this is for speed\\n  function onVoice(msg) {\\n    const v = voiceOf();\\n    if (!v) return;\\\"\\\"\\\", \\\"\\\"\\\"  // wake word, command heard, back to waiting: the state that follows carries the truth, this is for speed\\n  function onVoice(msg) {\\n    if (msg.event === 'wake') VoiceFx.listening(true);\\n    if (msg.event === 'timeout') VoiceFx.listening(false);\\n    if (msg.event === 'command') { VoiceFx.listening(true); if (msg.phrase) VoiceFx.said(msg.phrase); }\\n    const v = voiceOf();\\n    if (!v) return;\\\"\\\"\\\"),\\n(\\\"\\\"\\\"  const BY_WORDS = { voice:\\\"\\\"\\\", \\\"\\\"\\\"  // ---- the board heard its wake word: every open app's screen edge glows (blue-teal, like the board's RGB LED while\\n  // it listens) until it stops listening. A command it understood comes up in the middle in glass letters, letter by\\n  // letter, holds, then dissolves. Nothing to click: it never gets in the way. Reduced motion: plain fades.\\n  const VoiceFx = (() => {\\n    const aura = document.createElement('div'), said = document.createElement('div');\\n    aura.className = 'voice-aura'; aura.setAttribute('aria-hidden', 'true');\\n    said.className = 'voice-said'; said.setAttribute('role', 'status'); said.setAttribute('aria-live', 'polite');\\n    document.body.append(aura, said);\\n    let auraTimer = 0, saidTimer = 0;\\n    function listening(on) {\\n      clearTimeout(auraTimer);\\n      if (on && !aura.classList.contains('on')) { aura.classList.remove('wake'); void aura.offsetWidth; aura.classList.add('wake'); }   // flares up once\\n      aura.classList.toggle('on', on);\\n      if (on) auraTimer = setTimeout(() => aura.classList.remove('on'), 15000);   // in case the \\\"timeout\\\" never comes\\n    }\\n    function show(phrase) {\\n      clearTimeout(saidTimer);\\n      l …[truncated]\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:30:11.058Z",
+      "lastAccessed": "2026-12-09T18:30:11.058Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:30:11.058Z"
+    },
+    "cmd-1796841084670": {
+      "key": "cmd-1796841084670",
+      "value": "{\"command\":\"S=/tmp/claude-1000/s/097771273338/scratchpad; cat > $S/voice-dbg.mjs <<'EOF'\\nimport { chromium } from '/home/keith/.local/lib/node_modules/@playwright/cli/node_modules/playwright-core/index.mjs';\\nconst b = await chromium.launch();\\nconst p = await b.newPage({ viewport: { width: 1400, height: 860 } });\\np.on('websocket', (ws) => ws.on('framereceived', (f) => { const s = String(f.payload); if (/\\\"voice\\\"/.test(s) && s.length < 200) console.log(Date.now() % 100000, s); }));\\nawait p.addInitScript(() => localStorage.setItem('eswagen.guest', JSON.stringify({ name: 'Test' })));\\nawait p.goto('http://localhost:8765/');\\nawait p.waitForTimeout(3500);\\nconsole.log(Date.now() % 100000, 'post');\\nawait fetch('http://localhost:8765/api/mock/voice', { method: 'POST', body: JSON.stringify({ phrase: 'turn on the reading lights' }) });\\nfor (let k = 0; k < 8; k++) { await p.waitForTimeout(500); console.log(Date.now() % 100000, await p.evaluate(() => [document.querySelector('.voice-aura').className, document.querySelector('.voice-said').dataset.state, document.querySelector('.voice-said').textContent.slice(0, 40)].join(' | '))); }\\nawait b.close();\\nEOF\\nnode $S/voice-dbg.mjs; tail -5 $S/mock.log\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:31:24.670Z",
+      "lastAccessed": "2026-12-09T18:31:24.670Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:31:24.670Z"
+    },
+    "cmd-1796841117924": {
+      "key": "cmd-1796841117924",
+      "value": "{\"command\":\"python3 - <<'EOF'\\np='app/css/app.css'; s=open(p).read()\\na=\\\"\\\"\\\".voice-aura::before { content: ''; position: absolute; inset: 0; padding: 3px;\\\"\\\"\\\"\\nb=\\\"\\\"\\\".voice-aura::before { content: ''; position: absolute; inset: 0; padding: 4px; filter: drop-shadow(0 0 6px rgba(53, 223, 197, 0.9));\\\"\\\"\\\"\\nassert s.count(a)==1; s=s.replace(a,b)\\na=\\\"\\\"\\\"  box-shadow: inset 0 0 22px 4px rgba(53, 223, 197, 0.55), inset 0 0 80px 16px rgba(60, 140, 255, 0.28), inset 0 0 180px 30px rgba(53, 223, 197, 0.1);\\\"\\\"\\\"\\nb=\\\"\\\"\\\"  box-shadow: inset 0 0 26px 6px rgba(53, 223, 197, 0.7), inset 0 0 110px 26px rgba(60, 140, 255, 0.36), inset 0 0 240px 50px rgba(53, 223, 197, 0.14);\\\"\\\"\\\"\\nassert s.count(a)==1; s=s.replace(a,b)\\nopen(p,'w').write(s)\\nEOF\\nS=/tmp/claude-1000/s/097771273338/scratchpad; sed -i \\\"s#await p.waitForTimeout(2600); await p.screenshot({ path: '$S/v-dbg.png' });#await p.waitForTimeout(900); await p.screenshot({ path: '$S/v-wake2.png' });#\\\" $S/voice-dbg.mjs && node $S/voice-dbg.mjs >/dev/null\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:31:57.924Z",
+      "lastAccessed": "2026-12-09T18:31:57.924Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:31:57.924Z"
+    },
+    "cmd-1796841130341": {
+      "key": "cmd-1796841130341",
+      "value": "{\"command\":\"pgrep -af \\\"node mock-esp\\\" | grep -v pgrep; grep -c \\\"api/mock/voice\\\" README.md\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:32:10.341Z",
+      "lastAccessed": "2026-12-09T18:32:10.341Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:32:10.341Z"
+    },
+    "cmd-1796841943349": {
+      "key": "cmd-1796841943349",
+      "value": "{\"command\":\"sed -n 15,30p app/js/exterior.js; sed -n 184,221p app/js/exterior.js; sed -n 296,325p app/js/exterior.js; sed -n 170,190p app/js/house.js; sed -n 236,256p app/js/house.js; grep -n \\\"SECURITY\\\\|security\\\" app/js/house.js app/js/app.js | head -30\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:45:43.349Z",
+      "lastAccessed": "2026-12-09T18:45:43.349Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:45:43.349Z"
+    },
+    "cmd-1796841946608": {
+      "key": "cmd-1796841946608",
+      "value": "{\"command\":\"grep -n \\\"data-id\\\\|\\\\.dev\\\\b\\\\|dataset.on\\\\|\\\\.dev\\\\[\\\" app/js/house.js | head; sed -n 1838,1850p app/js/app.js; grep -n \\\"c0 =\\\\|c1 =\\\\|const \\\\[c0\\\" app/js/exterior.js | head -3\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:45:46.608Z",
+      "lastAccessed": "2026-12-09T18:45:46.608Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:45:46.608Z"
+    },
+    "cmd-1796842028632": {
+      "key": "cmd-1796842028632",
+      "value": "{\"command\":\"grep -n \\\"pin: 3[0-9]\\\\|pin: 34\\\\|pin: 35\\\" mock-esp/server.mjs | head; python3 - <<'EOF'\\ndef edit(p, pairs):\\n    s=open(p).read()\\n    for a,b in pairs:\\n        assert s.count(a)==1,(p,a[:70],s.count(a)); s=s.replace(a,b)\\n    open(p,'w').write(s)\\nedit('mock-esp/server.mjs', [(\\\"\\\"\\\"      { id: 'security_lights', name: 'Security lights', kind: 'switch', pin: 5, room: 'outside', on: false },   // the floodlights on the front\\\"\\\"\\\",\\n\\\"\\\"\\\"      { id: 'security_lights', name: 'Security lights', kind: 'switch', pin: 5, room: 'outside', on: false },   // the floodlights on the front\\n      { id: 'carport_light', name: 'Carport security lamp', kind: 'switch', pin: 34, room: 'outside', on: false },   // the lamp over the cars\\\"\\\"\\\")])\\nF='firmware/home-node-s3/main/'\\nedit(F+'board.h', [\\n(\\\"\\\"\\\"  uint8_t     pin;    // the RGB LED: its red pin (all three are RGB_PIN_R/G/B below)\\\"\\\"\\\",\\n\\\"\\\"\\\"  int8_t      pin;    // the RGB LED: its red pin (all three are RGB_PIN_R/G/B below); NOT_WIRED: none yet\\\"\\\"\\\"),\\n(\\\"\\\"\\\"  const char* room;   // living, dining, kitchen, garage, hall, bed1, bed2, bed3, bath\\\"\\\"\\\",\\n\\\"\\\"\\\"  const char* room;   // living, dining, kitchen, garage, hall, bed1, bed2, bed3, bath, outside (the front)\\\"\\\"\\\"),\\n(\\\"\\\"\\\"enum OutputKind : uint8_t { KIND_SWITCH, KIND_DIMMER, KIND_RGB };\\\"\\\"\\\",\\n\\\"\\\"\\\"enum OutputKind : uint8_t { KIND_SWITCH, KIND_DIMMER, KIND_RGB };\\n#define NOT_WIRED -1   // an output with no pin yet: it switches in the app, by voice and in automations only\\\"\\\"\\\"),\\n(\\\"\\\"\\\"  { \\\"rgb\\\",           \\\"Mood light\\\",        KIND_RGB,    RGB_PIN_R, RGB_COMMON_ANODE, \\\"living\\\", \\\"mood light\\\", false, 100 },\\\"\\\"\\\",\\n\\\"\\\"\\\"  { \\\"rgb\\\",           \\\"Mood light\\\",        KIND_RGB,    RGB_PIN_R, RGB_COMMON_ANODE, \\\"living\\\", \\\"mood light\\\", false, 100 },\\n  // the security lamp under the carport slab, over the cars. No pin is free: give it one (a relay module for a mains\\n  // floodlight) when you drop an output above you haven't wired\\n  { \\\"carport_light\\\", \\\"Carport security lamp\\\", KIND_SWITCH, NOT_WIRED, false, \\\"outside\\\", \\\"carport lamp\\\", false, 0 …[truncated]\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:47:08.632Z",
+      "lastAccessed": "2026-12-09T18:47:08.632Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:47:08.632Z"
+    },
+    "cmd-1796842064558": {
+      "key": "cmd-1796842064558",
+      "value": "{\"command\":\"(PORT=8765 node mock-esp/server.mjs > /tmp/claude-1000/s/097771273338/scratchpad/mock.log 2>&1 &); sleep 1; S=/tmp/claude-1000/s/097771273338/scratchpad; cat > $S/car-shot.mjs <<'EOF'\\nimport { chromium } from '/home/keith/.local/lib/node_modules/@playwright/cli/node_modules/playwright-core/index.mjs';\\nconst S = process.argv[2];\\nconst b = await chromium.launch();\\nconst p = await b.newPage({ viewport: { width: 1400, height: 860 } });\\nconst errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));\\nawait p.addInitScript(() => localStorage.setItem('eswagen.guest', JSON.stringify({ name: 'Test' })));\\nawait p.goto('http://localhost:8765/');\\nawait p.waitForTimeout(3500);\\nconst set = (id, on) => fetch(`http://localhost:8765/api/outputs/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) });\\nawait set('carport_light', false); await set('security_lights', false);\\nawait p.waitForTimeout(1200); await p.screenshot({ path: `${S}/c-off.png` });\\n// switch it by tapping its tag, as a person would\\nawait p.locator('.sec-tag[data-id=\\\"carport_light\\\"]').click();\\nawait p.waitForTimeout(120); await p.screenshot({ path: `${S}/c-strike.png` });\\nawait p.waitForTimeout(1800); await p.screenshot({ path: `${S}/c-on.png` });\\nconsole.log('state:', await (await fetch('http://localhost:8765/api/state')).json().then((s) => s.outputs.find((o) => o.id === 'carport_light').on), 'errors:', errs);\\nawait b.close();\\nEOF\\nnode $S/car-shot.mjs $S && python3 -c \\\"\\nfrom PIL import Image\\nfor n in ['c-off','c-on']:\\n    im=Image.open('$S/'+n+'.png'); im.crop((250,250,900,720)).save('$S/'+n+'-zoom.png')\\\"\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:47:44.558Z",
+      "lastAccessed": "2026-12-09T18:47:44.558Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:47:44.558Z"
+    },
+    "cmd-1796842102695": {
+      "key": "cmd-1796842102695",
+      "value": "{\"command\":\"kill $(pgrep -f \\\"^node mock-esp/server.mjs\\\") 2>/dev/null; python3 - <<'EOF'\\ndef edit(p, pairs):\\n    s=open(p).read()\\n    for a,b in pairs:\\n        assert s.count(a)==1,(p,a[:70],s.count(a)); s=s.replace(a,b)\\n    open(p,'w').write(s)\\nedit('README.md', [(\\\"\\\"\\\"in typed commands (\\\"turn on the lights outside\\\"). A board needs that output in its config to drive them; the\\nmock has it.\\\"\\\"\\\", \\\"\\\"\\\"in typed commands (\\\"turn on the lights outside\\\"). A board needs that output in its config to drive them; the\\nmock has it.\\n\\n**The carport security lamp**: a long LED floodlight under the carport slab, over the two cars. Tap it or its\\n*Carport lamp* tag: it flickers on, as floodlights do, and pours cool white light over both cars and onto the drive.\\nIt's the output `carport_light` (room `outside`): \\\"turn on the carport lamp\\\", \\\"light up the cars\\\", and by voice\\n\\\"Hey Nova, turn on the carport lamp\\\". The HomeNode S3 has it, not wired yet (no pin is free): see its README.\\\"\\\"\\\")])\\nedit('docs/API.md', [(\\\"`nook_lamps` (hall: the step lights, and the nook under the stairs: its LED strip and reading lights)\\\",\\n \\\"`nook_lamps` (hall: the step lights, and the nook under the stairs: its LED strip and reading lights), `security_lights` and `carport_light` (outside: the floodlights on the front, and the security lamp over the cars)\\\")])\\nedit('firmware/home-node-s3/README.md', [\\n(\\\"\\\"\\\"| The nook under the stairs | \\\"turn on / off the nook light\\\" (the LED strip), \\\"turn on / off the reading lights\\\" |\\\"\\\"\\\",\\n\\\"\\\"\\\"| The nook under the stairs | \\\"turn on / off the nook light\\\" (the LED strip), \\\"turn on / off the reading lights\\\" |\\n| Outside | \\\"turn on / off the carport lamp\\\" (the security lamp over the cars) |\\\"\\\"\\\"),\\n(\\\"\\\"\\\"Free: none (41 is the DHT22; the nook under the stairs took 39 and 48). Never use\\\"\\\"\\\",\\n\\\"\\\"\\\"The carport security lamp (`carport_light`) has no pin yet (`NOT_WIRED` in `board.h`): it switches in the app, by\\nvoice and in automations, and the matrix shows it, but nothing is driven until you give it a pin (through a re …[truncated]\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-09T18:48:22.695Z",
+      "lastAccessed": "2026-12-09T18:48:22.695Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-08T18:48:22.695Z"
+    },
+    "cmd-1797010265795": {
+      "key": "cmd-1797010265795",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE/firmware/home-node-s3 && sed -n 122,124p README.md\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-11T17:31:05.795Z",
+      "lastAccessed": "2026-12-11T17:31:05.795Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-10T17:31:05.795Z"
+    },
+    "cmd-1797194325790": {
+      "key": "cmd-1797194325790",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE/firmware/home-node-s3/main && ls; sed -n 1,40p voice.h | grep -n \\\"struct VoiceCmd\\\" -A4; grep -n \\\"VoiceCmd\\\\|buildCommands\\\\|addCommand\\\\|flite_g2p\\\\|phoneme\\\" voice.h main.cpp | head -30\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-13T20:38:45.790Z",
+      "lastAccessed": "2026-12-13T20:38:45.790Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-12T20:38:45.790Z"
+    },
+    "cmd-1797194474589": {
+      "key": "cmd-1797194474589",
+      "value": "{\"command\":\"cat /tmp/claude-1000/-home-keith-Desktop-Demo/3dff24cc-9106-4429-a392-76f0cf35eb7f/tasks/bpot6pgh5.output 2>/dev/null | tail -5; cd /home/keith/Desktop/Demo/IEEE/tools/luganda && python3 luganda.py phonemes\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-13T20:41:14.589Z",
+      "lastAccessed": "2026-12-13T20:41:14.589Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-12T20:41:14.589Z"
+    },
+    "cmd-1797195722395": {
+      "key": "cmd-1797195722395",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE && printf '\\\\n# Luganda voice tooling: local Python env and voice recordings (people'\\\"'\\\"'s voices: keep them out of git)\\\\ntools/luganda/.venv/\\\\ntools/luganda/clips/\\\\n' >> .gitignore && tail -3 .gitignore && git check-ignore -q tools/luganda/clips/x.wav && echo ignored\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-13T21:02:02.395Z",
+      "lastAccessed": "2026-12-13T21:02:02.395Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-12T21:02:02.395Z"
+    },
+    "cmd-1797226111899": {
+      "key": "cmd-1797226111899",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE && grep -n \\\"BH1750\\\\|lux\\\\|light_level\\\\|LIGHT_SENSOR\\\\|I2C\\\\|Wire\\\" firmware/home-node-s3/main/sensors.h firmware/home-node-s3/main/board.h | head -30; grep -n \\\"lux\\\" firmware/home-node-s3/main/main.cpp | head -20\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T05:28:31.899Z",
+      "lastAccessed": "2026-12-14T05:28:31.899Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T05:28:31.899Z"
+    },
+    "cmd-1797226122084": {
+      "key": "cmd-1797226122084",
+      "value": "{\"command\":\"grep -n \\\"Daylight\\\\.\\\\|daylightLevel\\\\|setDaylight\\\\|shortwave\\\\|radiation\\\\|sunUp\\\\|dayFrac\\\\|--day\\\" js/app.js js/weather.js | head -30; sed -n 1,120p css/app.css | grep -n \\\"^\\\\s*--\\\\|:root\\\\|color-scheme\\\" | head -50\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T05:28:42.084Z",
+      "lastAccessed": "2026-12-14T05:28:42.084Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T05:28:42.084Z"
+    },
+    "cmd-1797226487638": {
+      "key": "cmd-1797226487638",
+      "value": "{\"command\":\"ls ~/.cache/ms-playwright/chromium-1255/; find ~/.cache/ms-playwright/chromium-1255 -maxdepth 3 -name chrome -type f\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T05:34:47.638Z",
+      "lastAccessed": "2026-12-14T05:34:47.638Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T05:34:47.638Z"
+    }
+  },
+  "version": "3.0.0"
+}

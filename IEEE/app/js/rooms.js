@@ -428,6 +428,7 @@
   const NOOK = rounded([[2.6, 0.45], [2.6, nookTop(2.6)], [S_BOT - 1.05 / RISE * TREAD, 0.45]], [0.4, 1.3, 0.75]);   // [y, z] on the side of the flight
   const nookFront = () => NOOK.map(([u, v]) => P(SW, u, v));
   const local = (ps) => ps.map((p) => p.map(n3).join(',')).join(' ');
+  const NOOK_LAMPS = [[3.05, 2.85], [4.45, 2.4]];                   // [u, v]: over the big print, and over the cushions
   // a cushion standing on the seat, in the plane just in front of the nook's back wall (u along the flight, v up)
   function cushion(u, w, h, m, tilt, extra = '') {
     return `<g transform="rotate(${tilt} ${n3(u)} 0.85)"><rect x="${n3(u - w / 2)}" y="0.85" width="${n3(w)}" height="${n3(h)}" rx="0.17" style="fill:var(--m-${m}-r)"/>`
@@ -486,6 +487,13 @@
         <rect x="3.55" y="1.9" width="0.2" height="0.03" style="fill:var(--m-seam-r)"/><rect x="3.53" y="1.82" width="0.24" height="0.03" style="fill:var(--m-seam-r)"/><rect x="3.56" y="1.74" width="0.18" height="0.03" style="fill:var(--m-seam-r)"/>
       </g>`;
       s += '<g class="slot" data-slot="nook"></g>';
+      // two brass reading lights on the back wall, over the seat: a wall plate, an arm, a shade that points down
+      for (const [u, v] of NOOK_LAMPS) {
+        const [wx, wy] = P(NX, u, v), [sx, sy] = P(NX + 0.34, u, v + 0.02);
+        s += `<g transform="${onPlaneX(NX + 0.005)}"><rect x="${n3(u - 0.08)}" y="${n3(v - 0.12)}" width="0.16" height="0.24" rx="0.03" style="fill:var(--m-brass-r)"/></g>`;
+        s += seg('brass', 0.05, [wx, wy], [sx, sy - 0.08]);
+        s += `<path d="M ${n3(sx - 0.08)} ${n3(sy - 0.12)} L ${n3(sx + 0.08)} ${n3(sy - 0.12)} L ${n3(sx + 0.17)} ${n3(sy + 0.14)} L ${n3(sx - 0.17)} ${n3(sy + 0.14)} Z" style="fill:var(--m-brass)"/>`;
+      }
       // the seat: one long channelled cushion
       s += box(NX, 2.75, 0.45, ND, 4.4, 0.4, 'cushion');
       for (let y = 3.1; y < 7.1; y += 0.34) s += seg('seam', 0.025, P(NX, y, 0.852), P(SW, y, 0.852)) + seg('seam-r', 0.025, P(SW, y, 0.5), P(SW, y, 0.82));
@@ -545,6 +553,33 @@
           pool: pool(2.8, 4.9, 2.2),
           body: `<polygon class="hit" fill="transparent" points="${pts(...F)}"/>`,
           at: (() => { const [x, y] = P(SW, 4.2, nookTop(4.2)); return [x + 0.2, y - 0.75]; })(),
+        };
+      } },
+      // the two reading lights: each bulb lights, a cone of warm light pours down onto the seat and pools on the
+      // cushion, the wall round the lamp glows; motes drift slowly in the beams while they're on
+      nook_lamps: { light: true, weight: 0.35, glow: [1.6, 3.8, 1.8], draw(ctx) {
+        if (ctx.house) return null;
+        const RX = C * Math.SQRT2, RY = Math.SQRT1_2;
+        let wall = '', beams = '', bulbs = '';
+        NOOK_LAMPS.forEach(([u, v], i) => {
+          const [sx, sy] = P(NX + 0.34, u, v + 0.02), my = sy + 0.14;
+          const [px, py] = P(NX + 0.42, u, 0.87), r = 0.46;
+          wall += `<g transform="${onPlaneX(NX + 0.01)}"><ellipse cx="${n3(u)}" cy="${n3(v - 0.15)}" rx="0.75" ry="0.6" fill="url(#hn-readwall)"/></g>`;
+          let motes = '';
+          for (let k = 0; k < 3; k++) motes += `<circle class="mote" style="--k:${k}" cx="${n3(sx + (k - 1) * 0.12)}" cy="${n3(py - 0.25 - k * 0.35)}" r="0.025"/>`;
+          beams += `<g style="--i:${i}"><polygon class="pour" points="${pts([sx - 0.16, my], [sx + 0.16, my], [px + r * RX, py], [px - r * RX, py])}" fill="url(#hn-readbeam)"/>`
+            + `<ellipse class="puddle" cx="${n3(px)}" cy="${n3(py)}" rx="${n3(r * RX)}" ry="${n3(r * RY)}" fill="url(#hn-readpool)"/>${motes}</g>`;
+          bulbs += `<circle class="halo" cx="${n3(sx)}" cy="${n3(my)}" r="0.55" fill="url(#hn-halo)"/><ellipse class="bulb" cx="${n3(sx)}" cy="${n3(my)}" rx="0.16" ry="0.05"/>`;
+        });
+        const defs = `<defs><radialGradient id="hn-readwall"><stop offset="0" stop-color="#ffd9a0" stop-opacity="0.7"/><stop offset="1" stop-color="#ffb862" stop-opacity="0"/></radialGradient>
+          <linearGradient id="hn-readbeam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe2b0" stop-opacity="0.6"/><stop offset="1" stop-color="#ffb862" stop-opacity="0.08"/></linearGradient>
+          <radialGradient id="hn-readpool"><stop offset="0" stop-color="#ffe2b0" stop-opacity="0.85"/><stop offset="1" stop-color="#ffb862" stop-opacity="0"/></radialGradient></defs>`;
+        const [hx, hy] = P(NX + 0.34, NOOK_LAMPS[0][0], NOOK_LAMPS[0][1]), [kx, ky] = P(NX + 0.34, NOOK_LAMPS[1][0], NOOK_LAMPS[1][1]);
+        return {
+          slots: { nook: defs + wall, nookOver: beams },
+          pool: pool(2.7, 3.8, 1.4),
+          body: bulbs + `<polygon class="hit" fill="transparent" points="${pts([hx - 0.35, hy - 0.4], [kx + 0.35, ky - 0.4], [kx + 0.35, ky + 0.5], [hx - 0.35, hy + 0.5])}"/>`,
+          at: (() => { const [x, y] = P(SW, 6.3, 1.3); return [x + 0.45, y + 0.1]; })(),   // the low end of the nook, clear of the strip's
         };
       } },
     },
@@ -717,7 +752,7 @@
     light: 'Ceiling light', lamp: 'Surround lighting', fan: 'Fan', dining_light: 'Pendant', kitchen_light: 'Island lights', hood: 'Cooker hood',
     kettle: 'Kettle', garage_door: 'Garage door', garage_light: 'Garage light', bed1_light: 'Bedside lamps', bed1_ac: 'Air conditioner',
     bed2_light: 'Ceiling light', bed2_lamp: 'Desk lamp', bed3_light: 'Ceiling light', bed3_ac: 'Air conditioner', bath_light: 'Bathroom light',
-    stair_lights: 'Step lights', nook_light: 'Nook LED strip',
+    stair_lights: 'Step lights', nook_light: 'Nook LED strip', nook_lamps: 'Reading lights',
   };
   for (const r of Object.values(ROOMS)) for (const [id, d] of Object.entries(r.devices)) d.label = LABELS[id] || id;
 

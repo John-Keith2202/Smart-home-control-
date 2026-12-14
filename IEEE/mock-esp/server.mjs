@@ -76,6 +76,9 @@ const outputs = (VOICE
       { id: 'bath_light', name: 'Bathroom light', kind: 'switch', pin: 33, room: 'bath', on: false },
       { id: 'stair_lights', name: 'Step lights', kind: 'switch', pin: 2, room: 'hall', on: true },
       { id: 'nook_light', name: 'Nook LED strip', kind: 'dimmer', pin: 4, room: 'hall', on: true, level: 80 },
+      { id: 'nook_lamps', name: 'Reading lights', kind: 'switch', pin: 3, room: 'hall', on: false },
+      { id: 'security_lights', name: 'Security lights', kind: 'switch', pin: 5, room: 'outside', on: false },   // the floodlights on the front
+      { id: 'carport_light', name: 'Carport security lamp', kind: 'switch', pin: 34, room: 'outside', on: false },   // the lamp over the cars
     ]).map((o) => ({ ...o, by: 'boot', changedAt: bootedAt }));
 const comfort = { min_c: 20, max_c: 26 };
 
@@ -121,8 +124,24 @@ const voiceJson = () => ({
   last: voice.last ? { phrase: voice.last, ago_s: agoS(voice.lastAt) } : null,
   phrases: PHRASES,
 });
+// ---------------------------------------------------------------- the room's light sensor (a BH1750 on the S3 board)
+// The app's light/dark theme follows it: dark below 30 lux, light above 80 (the firmware's board.h). Act it out from
+// this terminal: d = dark room, l = bright room, m = in between (the theme stays as it was), u = unplug / plug back in.
+// LUX=250 sets where it starts; LUX=off starts unplugged (the app then follows the daylight outside).
+const light = { lux: Number(process.env.LUX) || 250, plugged: process.env.LUX !== 'off' };
+const lightJson = (full) => ({
+  ok: light.plugged, ...(light.plugged ? { lux: Math.round(light.lux) } : {}),
+  ...(full ? { sensor: 'bh1750', dark_below_lux: 30, light_above_lux: 80 } : {}),
+});
+function setLight(lux, plugged = light.plugged) {
+  light.lux = lux; light.plugged = plugged;
+  log(plugged ? `light sensor: ${Math.round(lux)} lux` : 'light sensor unplugged: the app follows the daylight outside');
+  broadcast({ type: 'telemetry', node: { rssi: node.rssi, uptime_s: agoS(bootedAt) }, light: lightJson(false) });
+}
+
 function state() {
   const s = { proto: PROTO, node: nodeInfo() };
+  s.light = lightJson(true);
   if (!VOICE) { s.sensors = sensors(); s.comfort = comfort; }   // no sensor: no "sensors" key at all
   s.outputs = outputs.map(outputJson);
   if (VOICE) s.voice = voiceJson();
@@ -570,6 +589,24 @@ const server = http.createServer((req, res) => {
       sendJson(res, r.ok ? 200 : 400, r);
     });
   }
+  // the mock only: act out the board's voice from the PC, so the app's "Hey Nova" glow and glass letters can be seen
+  // without the board.  curl -X POST localhost:8080/api/mock/voice -d '{"phrase":"turn on the reading lights"}'
+  // (no phrase: the wake word only). In the voice-light profile a known phrase also switches the lamp.
+  if (url.pathname === '/api/mock/voice' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 1024) req.destroy(); });
+    req.on('end', () => {
+      let phrase = null;
+      try { phrase = JSON.parse(body || '{}').phrase || null; } catch { /* the wake word only */ }
+      if (VOICE && phrase && say(phrase).ok) return sendJson(res, 200, { ok: true });
+      broadcast({ type: 'voice', event: 'wake' });
+      log(`voice (mock): wake${phrase ? `, "${phrase}"` : ''}`);
+      if (phrase) setTimeout(() => broadcast({ type: 'voice', event: 'command', phrase, does: /\boff\b/.test(phrase) ? 'off' : 'on' }), 1200);
+      setTimeout(() => broadcast({ type: 'voice', event: 'timeout' }), phrase ? 1200 + VOICE_TIMEOUT_MS : VOICE_TIMEOUT_MS);
+      sendJson(res, 200, { ok: true });
+    });
+    return;
+  }
   if (url.pathname === '/api/command' && req.method === 'POST') {
     if (!claude) return sendJson(res, 501, { ok: false, error: 'this node has no language model' });
     const t = Date.now();
@@ -690,6 +727,8 @@ setInterval(() => {
   last = now;
   const t = { type: 'telemetry', node: { rssi: node.rssi, uptime_s: agoS(bootedAt) } };
   if (!VOICE) t.sensors = sensors();
+  if (light.plugged) light.lux = Math.max(0, light.lux * (1 + (Math.random() - 0.5) * 0.04));   // a little flicker
+  t.light = lightJson(false);
   broadcast(t);
 }, TELEMETRY_MS);
 
@@ -702,12 +741,17 @@ if (!VOICE) {
   }, HISTORY_INTERVAL_S * 1000);
 }
 
-// keyboard, to act out the voice-light board from this terminal
-if (VOICE && process.stdin.isTTY) {
+// keyboard, to act out the board from this terminal
+if (process.stdin.isTTY) {
   process.stdin.setRawMode(true);
   process.stdin.on('data', (k) => {
     const c = k.toString();
     if (c === 'q' || c === '\u0003') process.exit(0);
+    if (c === 'd') setLight(12, true);
+    if (c === 'l') setLight(320, true);
+    if (c === 'm') setLight(55, true);
+    if (c === 'u') setLight(light.lux, !light.plugged);
+    if (!VOICE) return;
     if (c === 'w') wake();
     if (c === '1') say('Turn on the light');
     if (c === '0') say('Turn off the light');
@@ -721,5 +765,6 @@ function log(s) { console.log(`${new Date().toISOString().slice(11, 19)}  ${s}`)
 server.listen(PORT, () => {
   log(`${VOICE ? 'Voice-light' : 'HomeNode'} mock on http://localhost:${PORT}  (app + /api + /ws, ${LATENCY_MS} ms simulated latency)`);
   if (VOICE) log('keys: w = "Hi ESP", 1 = lights on, 0 = lights off, t = toggle, b = BOOT button, q = quit');
+  log('light sensor keys: d = dark room, l = bright room, m = in between, u = unplug / plug back in');
   log(claude ? `Commands the app can't place go to Claude (${AI_MODEL})` : 'Claude commands off (to turn on: npm install @anthropic-ai/sdk, then ant auth login)');
 });

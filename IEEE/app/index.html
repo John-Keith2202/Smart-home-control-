@@ -228,6 +228,18 @@
         <p class="model3d-credit" data-bind="model3dCredit"></p>
       </dialog>
 
+      <!-- deleting a device added from the app: asks first (js/app.js, askDelete) -->
+      <dialog class="del-dlg" data-bind="delDialog" aria-labelledby="del-h" aria-describedby="del-p">
+        <span class="del-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/><path d="M10 11v5.5M14 11v5.5"/></svg></span>
+        <p class="readout-title" id="del-h" data-bind="delTitle">Delete it?</p>
+        <p class="del-text" id="del-p" data-bind="delText"></p>
+        <p class="form-status" data-bind="delStatus" role="status"></p>
+        <div class="f-actions">
+          <button class="btn danger" type="button" data-bind="delGo">Delete</button>
+          <button class="btn" type="button" data-bind="delKeep">Keep it</button>
+        </div>
+      </dialog>
+
       <!-- ============ one room: its drawing, a card about it, its appliances -->
       <section class="roomview" data-view="room" hidden>
         <div class="room-bar">
@@ -271,12 +283,12 @@
                   <select class="input" id="add-kind" name="kind"><option value="switch">On and off</option><option value="dimmer">Dimmable</option></select>
                 </div>
                 <div data-bind="addPortWrap">
-                  <label class="f-label" for="add-pin">Port</label>
+                  <label class="f-label" for="add-pin">GPIO pin</label>
                   <select class="input" id="add-pin" name="pin" aria-describedby="add-pin-note"></select>
                 </div>
               </div>
               <fieldset class="add-rgb" data-bind="addRgbWrap" hidden>
-                <legend class="f-label">Ports: red, green, blue</legend>
+                <legend class="f-label">GPIO pins: red, green, blue</legend>
                 <div class="rgb-ports">
                   <select class="input" name="pin_r" aria-label="Red port" aria-describedby="add-pin-note"></select>
                   <select class="input" name="pin_g" aria-label="Green port" aria-describedby="add-pin-note"></select>
@@ -304,16 +316,48 @@
             <h2 class="page-title" id="appl-h">Appliances</h2>
             <p class="page-sub" data-bind="applSub">Everything the node switches, room by room.</p>
           </div>
-          <button class="btn primary appl-add" type="button" data-bind="applAdd" aria-expanded="false" aria-controls="appl-rooms">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            Add a device
-          </button>
+          <div class="appl-tools">
+            <button class="btn appl-arrange" type="button" data-bind="applArrange" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M4 7l3-3 3 3M17 20V4M14 17l3 3 3-3"/></svg>
+              <span data-bind="applArrangeText">Arrange</span>
+            </button>
+            <button class="btn primary appl-add" type="button" data-bind="applAdd" aria-expanded="false" aria-controls="appl-rooms">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              Add a device
+            </button>
+          </div>
         </div>
+        <p class="appl-arrange-hint" data-bind="applArrangeHint" hidden>Drag a card by its handle, or use the arrows, to change the order in its room. The order is kept on this phone, and the rooms show it too.</p>
         <div class="appl-rooms card" id="appl-rooms" data-bind="applRooms" hidden>
           <p class="appl-rooms-q">Which room is the new device going in?</p>
           <div class="appl-room-grid" data-bind="applRoomGrid"></div>
         </div>
         <div class="appl-list" data-bind="applList"></div>
+        <!-- the chosen appliance: what it looks like, and the GPIO pin it's wired to (js/app.js, renderModel) -->
+        <aside class="appl-model" data-bind="applModel" aria-labelledby="appl-model-h" hidden>
+          <div class="scene appl-model-art" data-bind="applArt"></div>
+          <div class="appl-model-info">
+            <p class="appl-model-kicker" data-bind="applModelKicker"></p>
+            <div class="appl-model-title">
+              <h3 id="appl-model-h" data-bind="applModelName"></h3>
+              <input class="switch" type="checkbox" role="switch" data-bind="applModelSwitch">
+            </div>
+            <p class="appl-model-state" data-bind="applModelState"></p>
+            <div class="appl-wire">
+              <p class="f-label">Connected to</p>
+              <p class="wire-main" data-bind="applWire"></p>
+              <p class="wire-sub" data-bind="applWireSub"></p>
+              <div class="pads" data-bind="applPads" aria-hidden="true"></div>
+              <p class="pads-key" data-bind="applPadsKey" aria-hidden="true"><span class="pk mine"></span>This one <span class="pk used"></span>In use <span class="pk free"></span>Free</p>
+            </div>
+            <p class="appl-model-by" data-bind="applModelBy"></p>
+            <div class="f-actions">
+              <button class="btn" type="button" data-bind="applModelCfg">Set it up</button>
+              <a class="card-link" data-bind="applModelRoom" href="#/">Open the room</a>
+            </div>
+          </div>
+        </aside>
+        <p class="sr" data-bind="applLive" aria-live="polite"></p>
       </section>
 
       <!-- ============ Connection -->

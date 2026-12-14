@@ -6,7 +6,8 @@
 // Choosing a room zooms the camera into it; the app then shows that room's own view (scene.js).
 // Room names are real buttons laid over the drawing (Tab reaches them; Enter opens the room).
 //
-//   House.mount(el, { onRoom(id) })    once
+//   House.mount(el, { onRoom(id), onToggle(id) })    once; onToggle: a light on the front was tapped (outside):
+//                                      the security lights or the carport lamp (Exterior.LIGHTS)
 //   House.update(outputs)              on every state change
 //   House.setDaylight(info)
 //   House.zoomIn(id) → Promise         the camera flies into that room (resolves when it's there)
@@ -19,7 +20,7 @@
   const CUT = 2.0;                       // walls cut at 1 m
   const WALL = { top: 'cap', left: 'wallR', right: 'wallL' };
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const roomOf = (o) => (ROOMS[o.room] && !ROOMS[o.room].passive ? o.room : 'living');
+  const roomOf = (o) => (o.room === 'outside' ? 'outside' : ROOMS[o.room] && !ROOMS[o.room].passive ? o.room : 'living');
 
   let host = null, svg = null, tags = null, opts = {}, wide = true, full = null, vb = null;
   const MODE_KEY = 'eswagen.houseView';
@@ -143,6 +144,10 @@
       for (const p of placed) p.y = Math.min(ch - p.h / 2 - gap, Math.max(p.h / 2 + gap, p.y));
     }
     for (const p of placed) p.t.style.transform = `translate(${n3(p.x)}px, ${n3(p.y)}px) translate(-50%, -50%)`;
+    if (mode === 'outside') tags.querySelectorAll('.sec-tag').forEach((sec) => {
+      const [x, y] = Exterior.anchor(sec.dataset.id);
+      sec.style.transform = `translate(${n3(Math.min(cw - sec.offsetWidth / 2 - 4, Math.max(sec.offsetWidth / 2 + 4, (x - vb.x) * k)))}px, ${n3(Math.min(ch - sec.offsetHeight / 2 - 4, (y - vb.y) * k))}px) translate(-50%, -50%)`;
+    });
     tags.querySelectorAll('[data-floor]').forEach((t) => {
       const f = FLOORS[t.dataset.floor], [x, y] = P(f.W, f.D, 0), [fx, fy] = o[t.dataset.floor];
       t.style.transform = `translate(${n3((x + fx - vb.x) * k)}px, ${n3((y + fy + 2.2 - vb.y) * k)}px) translate(-50%, 0)`;
@@ -167,16 +172,23 @@
       <div class="house-tags">
         ${FLOORS.map((f, i) => `<span class="floor-tag" data-floor="${i}">${f.name}</span>`).join('')}
         ${Object.values(ROOMS).filter((r) => !r.passive).map((r) => `<button class="room-tag" type="button" data-room="${r.id}"><b>${r.name}</b> <span data-bind-count></span></button>`).join('')}
+        ${Exterior.LIGHTS.map((l) => `<button class="room-tag sec-tag" type="button" role="switch" aria-checked="false" data-id="${l.id}" hidden><span class="sec-dot" aria-hidden="true"></span><b>${l.label}</b> <span data-bind-sec>off</span></button>`).join('')}
       </div>`;
     svg = host.querySelector('svg');
     Exterior.wire(svg);                    // drawn cars if the car pictures are missing
     Iso.pictures(svg);                     // and drawn stand-ins for missing room pictures
     tags = host.querySelector('.house-tags');
     const go = (id) => opts.onRoom && opts.onRoom(id);
-    svg.addEventListener('click', (e) => { const h = e.target.closest('.h-hit'); if (h) go(h.dataset.room); });
+    const toggle = (id) => opts.onToggle && opts.onToggle(id);
+    svg.addEventListener('click', (e) => {
+      const sec = e.target.closest('.x-sec-live');
+      if (sec && mode === 'outside') { toggle(sec.dataset.id); return; }
+      const h = e.target.closest('.h-hit'); if (h) go(h.dataset.room);
+    });
+    tags.querySelectorAll('.sec-tag').forEach((t) => t.addEventListener('click', () => toggle(t.dataset.id)));
     svg.addEventListener('pointerover', (e) => hover(e.target.closest('.h-hit')?.dataset.room || null));
     svg.addEventListener('pointerleave', () => hover(null));
-    tags.addEventListener('click', (e) => { const t = e.target.closest('.room-tag'); if (t) go(t.dataset.room); });
+    tags.addEventListener('click', (e) => { const t = e.target.closest('.room-tag[data-room]'); if (t) go(t.dataset.room); });
     tags.addEventListener('pointerover', (e) => hover(e.target.closest('.room-tag')?.dataset.room || null));
     tags.addEventListener('focusin', (e) => hover(e.target.closest('.room-tag')?.dataset.room || null));
     tags.addEventListener('focusout', () => hover(null));
@@ -228,7 +240,18 @@
       const id = g.dataset.room, b = 1 - 0.42 * (1 - light.day) * (1 - Math.min(1, lit[id] || 0));
       g.style.filter = `brightness(${b.toFixed(3)})`;
     }
-    tags.querySelectorAll('.room-tag').forEach((t) => {
+    // the lights on the front (the security lights, the lamp over the cars): their switches, when the node has them
+    for (const secTag of tags.querySelectorAll('.sec-tag')) {
+      const sec = outputs.find((o) => o.id === secTag.dataset.id), g = svg.querySelector(`.x-sec[data-id="${secTag.dataset.id}"]`);
+      secTag.hidden = !sec;
+      g?.classList.toggle('x-sec-live', !!sec);
+      if (!sec) continue;
+      secTag.dataset.on = String(!!sec.on);
+      secTag.setAttribute('aria-checked', String(!!sec.on));
+      secTag.querySelector('[data-bind-sec]').textContent = sec.on ? 'on' : 'off';
+      secTag.setAttribute('aria-label', `${sec.name}, ${sec.on ? 'on' : 'off'}. Press to switch ${sec.on ? 'off' : 'on'}.`);
+    }
+    tags.querySelectorAll('.room-tag[data-room]').forEach((t) => {
       const id = t.dataset.room, n = count[id] || 0, k = on[id] || 0;
       t.querySelector('[data-bind-count]').textContent = n ? (k ? `${k} on` : 'all off') : 'no devices';
       t.dataset.on = String(k > 0);

@@ -19,6 +19,7 @@ firebase/       Firestore security rules and an example app/firebase-config.json
 docs/ARCHITECTURE.md   how the connection works, the options, and what to decide next
 tools/sync-app.sh      copies app/ into the home-node firmware's data/ folder for upload
 tools/bundle-app.mjs   packs app/ into a C header for the voice-light firmware (run after app changes)
+tools/test-commands.mjs checks the app and the ESP32 firmware agree: outputs, rooms, and what every command does
 ```
 
 The same app also runs on the **IEEE Group 1 voice-light PCB**: its firmware
@@ -37,6 +38,9 @@ PROFILE=voice-light node mock-esp/server.mjs      # the voice-light PCB
 
 The mock speaks exactly the same protocol as the firmware. With `PROFILE=voice-light`, act out the
 board from the terminal: `w` = "Hi ESP", `1` = lights on, `0` = lights off, `t` = toggle, `b` = BOOT button.
+When the board hears "Hey Nova", every open app's screen edge glows while it listens, and the command it understood
+comes up in glass letters, then fades. To see it without the board:
+`curl -X POST localhost:8080/api/mock/voice -d '{"phrase":"turn on the reading lights"}'` (no phrase: the wake word only).
 `LATENCY_MS=120` simulates a slower network; stop the mock while the app is open to see the offline
 and reconnect states.
 
@@ -64,6 +68,18 @@ to room, and **Whole house** to fly back out. Click an appliance in the drawing,
 switch it. Rooms have addresses: `#/room/kitchen`, `#/room/bed1` … With "reduce motion" on, there is no
 flight: the room just appears.
 
+**Security lights**: four floodlights on the front (two under the carport slab, one high on the white wall,
+one by the front door). Switch them with the *Security lights* button beside the house or by tapping a
+fitting; on, they throw cool white light down onto the drive, the lawn and the steps (strong after dark, faint
+by day). They're the output `security_lights` with room `outside`, and show under *Outside* in the lists and
+in typed commands ("turn on the lights outside"). A board needs that output in its config to drive them; the
+mock has it.
+
+**The carport security lamp**: a long LED floodlight under the carport slab, over the two cars. Tap it or its
+*Carport lamp* tag: it flickers on, as floodlights do, and pours cool white light over both cars and onto the drive.
+It's the output `carport_light` (room `outside`): "turn on the carport lamp", "light up the cars", and by voice
+"Hey Nova, turn on the carport lamp". The HomeNode S3 has it, not wired yet (no pin is free): see its README.
+
 Which room an appliance is in comes from the node (`room` on each output, see docs/API.md and
 `firmware/home-node/config.h`). The mock has a whole house of them; a real board shows its outputs in
 the rooms you give them, and the living room for any without one.
@@ -71,12 +87,38 @@ the rooms you give them, and the living room for any without one.
 ### Appliances
 
 The **Appliances** key in the rail (a plug with a plus) lists everything the node switches, room by room,
-each with its switch. **Add an appliance** asks which room it goes in, then opens that room's add form,
-where you pick what it is, name it, choose the pin it's wired to and tap the floor to place it. The
-sliders button on a card configures it: any appliance can be renamed; one added from the app can also be
-made dimmable or on-and-off, moved to another pin (or "not wired yet"), moved within its room or to
-another room (you tap the new spot), and removed. It needs a node that offers `"appliances"` (the mock
-does; see `appliance` in docs/API.md). On other nodes the screen only lists and switches.
+each with its switch. **Add a device** asks which room it goes in, then opens that room's add form (the
+room can be changed there too), where you pick what it is, name it, choose the port it's wired to and tap
+the floor to place it:
+
+- **Lights**: ceiling light, floor lamp, LED strip (each on-and-off or dimmable), and the **RGB lamp**, a
+  colour light on three ports (red, green, blue) with a colour picker. Each light lights its room in the
+  drawing; the RGB lamp's light, on the floor, the wall and through the room, is its colour, and while it's
+  on the app's background takes that colour too (the board's own RGB LED comes first).
+- **Appliances**: the **robot vacuum**, which drives round the floor in lanes while it's on and goes back
+  to its spot when it's off; a fan; anything plugged in.
+- The room's own fittings that aren't connected yet.
+
+Pins are called **ports** in the app: Port 1, 2, 3 … in pin order over the board's output pins (docs/API.md).
+The sliders button on a card configures it: any appliance can be renamed; one added from the app can also
+be made dimmable or on-and-off, moved to other ports (or "not wired yet"), moved within its room or to
+another room (you tap the new spot).
+
+**The Appliances screen** shows, on the right (above the list on a phone), the device you tap: its own drawing from
+its room, lit the way it is now, its switch, and the GPIO pin(s) it's wired to, among all the board's output pins
+(this one, in use, free). An RGB lamp shows its three pins in red, green and blue. **Arrange** turns the cards into
+handles and arrows: drag a card, or use the arrows, to change the order in its room. The order is kept on the phone
+(`homenode.order.<node id>` in localStorage) and every list of devices uses it, the rooms' lists included.
+
+**Deleting a device you added**: its **Delete** button (a bin) on its row in the room or on its card on the
+Appliances screen, or in the room's drawing hold it (touch), right-click it, or focus it and press Delete. The
+app asks first, saying which room it leaves and which automations go with it. Only devices added from the app
+can be deleted: the node's own outputs are part of its firmware.
+
+A node that offers `"appliances"` stores them for every phone (the mock does; see `appliance` in
+docs/API.md). On a node that doesn't, you can still add devices: they're kept on that phone, shown in their
+rooms and switched in the app, but no port drives them. `APPLIANCES=0 node mock-esp/server.mjs` acts out such
+a board.
 
 ### The cars and the garage
 

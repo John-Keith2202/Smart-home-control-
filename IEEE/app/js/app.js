@@ -216,6 +216,7 @@
       case 'telemetry':
         if (!app.state) return;
         if (msg.sensors) app.state.sensors = msg.sensors;
+        if (msg.light) app.state.light = { ...app.state.light, ...msg.light };
         Object.assign(app.state.node, msg.node);
         renderReadout(); renderFacts(); renderRoom(); renderClimate(); renderRoomGlance();
         break;
@@ -264,6 +265,9 @@
 
   // wake word, command heard, back to waiting: the state that follows carries the truth, this is for speed
   function onVoice(msg) {
+    if (msg.event === 'wake') VoiceFx.listening(true);
+    if (msg.event === 'timeout') VoiceFx.listening(false);
+    if (msg.event === 'command') { VoiceFx.listening(true); if (msg.phrase) VoiceFx.said(msg.phrase); }
     const v = voiceOf();
     if (!v) return;
     if (msg.event === 'wake') v.listening = true;
@@ -271,6 +275,36 @@
     if (msg.event === 'command') { v.heard = (v.heard || 0) + 1; v.last = { phrase: msg.phrase, at: new Date() }; }
     renderReadout(); renderVoice();
   }
+
+  // ---- the board heard its wake word: every open app's screen edge glows (blue-teal, like the board's RGB LED while
+  // it listens) until it stops listening. A command it understood comes up in the middle in glass letters, letter by
+  // letter, holds, then dissolves. Nothing to click: it never gets in the way. Reduced motion: plain fades.
+  const VoiceFx = (() => {
+    const aura = document.createElement('div'), said = document.createElement('div');
+    aura.className = 'voice-aura'; aura.setAttribute('aria-hidden', 'true');
+    said.className = 'voice-said'; said.setAttribute('role', 'status'); said.setAttribute('aria-live', 'polite');
+    document.body.append(aura, said);
+    let auraTimer = 0, saidTimer = 0;
+    function listening(on) {
+      clearTimeout(auraTimer);
+      if (on && !aura.classList.contains('on')) { aura.classList.remove('wake'); void aura.offsetWidth; aura.classList.add('wake'); }   // flares up once
+      aura.classList.toggle('on', on);
+      if (on) auraTimer = setTimeout(() => aura.classList.remove('on'), 15000);   // in case the "timeout" never comes
+    }
+    function show(phrase) {
+      clearTimeout(saidTimer);
+      let i = 0;
+      const words = String(phrase).trim().split(/\s+/).map((w) => `<span class="vs-word">${[...w].map((ch) => `<span class="vs-ch" style="--i:${i++}">${esc(ch)}</span>`).join('')}</span>`);
+      said.innerHTML = `<span class="vs-sr">Heard ${esc(quote(phrase))}</span><p class="vs-line" aria-hidden="true">${words.join(' ')}</p>`;
+      said.style.setProperty('--n', String(i));
+      said.dataset.state = 'in';
+      saidTimer = setTimeout(() => {                   // held long enough to read, then out, and gone
+        said.dataset.state = 'out';
+        saidTimer = setTimeout(() => { said.dataset.state = ''; said.innerHTML = ''; }, 700 + i * 18);
+      }, 2300 + i * 35);
+    }
+    return { listening, said: show };
+  })();
 
   const BY_WORDS = { voice: 'by voice', button: 'with the button on the board', app: 'from the app', automation: 'by an automation', restored: 'as it was before a power cut', boot: 'at start-up' };
   const automationName = (id) => S()?.automations?.find((a) => a.id === id)?.name;
@@ -455,11 +489,15 @@
     down: '<path d="m6 9 6 6 6-6"/>',
     tune: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
     vacuum: '<circle cx="12" cy="12.5" r="8.5"/><path d="M5.6 8.6a8.5 8.5 0 0 1 12.8 0"/><circle cx="12" cy="13.5" r="2.2"/>',
+    grip: '<circle cx="9" cy="6" r="1.2" fill="currentColor"/><circle cx="15" cy="6" r="1.2" fill="currentColor"/><circle cx="9" cy="12" r="1.2" fill="currentColor"/><circle cx="15" cy="12" r="1.2" fill="currentColor"/><circle cx="9" cy="18" r="1.2" fill="currentColor"/><circle cx="15" cy="18" r="1.2" fill="currentColor"/>',
+    trash: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/><path d="M10 11v5.5M14 11v5.5"/>',
+    flood: '<path d="M3 4.5v7M3 8h2.5"/><path d="M5.5 5h9.5a2 2 0 0 1 2 2v3.5H5.5z"/><path d="M8 14l-1.5 5M11.5 14v5.5M15 14l1.5 5"/>',
+    sconce: '<path d="M4 6v8M4 10h5"/><path d="M9 7.5h5l3 6H6z"/><path d="M8.5 16.5l-1 3M11.5 16.5v3.5M14.5 16.5l1 3"/>',
     rgblamp: '<circle cx="12" cy="9" r="6"/><path d="M12 15v4.5M8 20.5h8"/><path d="M9.3 6.6A3.2 3.2 0 0 1 12 5.2"/>',
   };
   const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name] || ICON.plug}</svg>`;
   const GLYPH_FOR = { light: 'pendant', lamp: 'strip', fan: 'fan', dining_light: 'pendant', kitchen_light: 'pendant', hood: 'hood', kettle: 'kettle',
-    garage_door: 'garage', garage_light: 'strip', bed1_light: 'tablelamp', bed1_ac: 'ac', bed2_light: 'pendant', bed2_lamp: 'desklamp', bed3_light: 'pendant', bed3_ac: 'ac', bath_light: 'strip', stair_lights: 'stairs', nook_light: 'strip' };
+    garage_door: 'garage', garage_light: 'strip', bed1_light: 'tablelamp', bed1_ac: 'ac', bed2_light: 'pendant', bed2_lamp: 'desklamp', bed3_light: 'pendant', bed3_ac: 'ac', bath_light: 'strip', stair_lights: 'stairs', nook_light: 'strip', nook_lamps: 'sconce', security_lights: 'flood', carport_light: 'flood' };
   const FIXTURE_GLYPH = { pendant: 'pendant', lamp: 'floorlamp', strip: 'strip', rgblamp: 'rgblamp', vacuum: 'vacuum', fan: 'fan', socket: 'plug' };
   const glyphOf = (o) => GLYPH_FOR[o.id] || (o.fixture && FIXTURE_GLYPH[o.fixture.type]) || (o.kind === 'dimmer' ? 'floorlamp' : 'bulb');
   // what a card's glyph glows like when it's on: warm for a light, teal for a fan or a vacuum, its colour for an RGB LED
@@ -468,20 +506,45 @@
   // for every phone; on any other node they're kept on this phone (below: devices kept on this phone).
   const canAdd = () => !!S();
   const nodeStores = () => !!S()?.features?.includes('appliances');
-  // The node's output pins are its ports, numbered in pin order: every pin an output uses, and every free one.
-  // That set is fixed for a board, so Port 3 is the same pad on every phone.
-  function portPins() {
-    const st = S(), all = new Set(st?.free_pins || []);
-    for (const o of st?.outputs || []) { if (o.local) continue; if (o.pin != null) all.add(o.pin); for (const p of o.pins || []) all.add(p); }
-    return [...all].sort((a, b) => a - b);
-  }
-  const portNo = (pin) => portPins().indexOf(pin) + 1;
-  const portWord = (pin) => `Port ${portNo(pin) || '?'}`;
+  // The node's output pins are its ports, named by their GPIO number: "GPIO 8" is the pad marked 8 on the board,
+  // the same one on every phone.
+  const portNo = (pin) => pin;
+  const portWord = (pin) => (pin == null ? 'GPIO ?' : `GPIO ${pin}`);
   const portsOf = (o) => (o.pins?.length ? o.pins : o.pin != null ? [o.pin] : []);
   const portOption = (p, sel) => `<option value="${p}" title="GPIO ${p}"${sel ? ' selected' : ''}>${portWord(p)}</option>`;
   // which room an output is in (rooms.js); what its two states are called
   const { ROOMS, ORDER } = Rooms;
   const roomOf = (o) => Scene.roomOf(o);
+  // "outside" isn't a room you can open: it's the front of the house (the security lights, exterior.js). Lists
+  // show it after the rooms.
+  const AREAS = [...ORDER, 'outside'];
+  const areaName = (id) => (id === 'outside' ? 'Outside' : ROOMS[id].name);
+  // The order of the appliances in each room, as arranged on the Appliances screen: kept on this phone, per node
+  // (the node doesn't keep an order). Every list of them uses it: the Appliances screen, each room, the panel.
+  // Ones it doesn't know yet (just added) come after the rest of their room.
+  const orderKey = () => `homenode.order.${S()?.node?.id || 'node'}`;
+  let orderCache = { key: '', ids: [] };
+  function savedOrder() {
+    const k = orderKey();
+    if (orderCache.key !== k) {
+      let ids = [];
+      try { ids = JSON.parse(localStorage.getItem(k) || '[]'); } catch { /* none yet */ }
+      orderCache = { key: k, ids: Array.isArray(ids) ? ids : [] };
+    }
+    return orderCache.ids;
+  }
+  function saveOrder(ids) {
+    orderCache = { key: orderKey(), ids };
+    try { localStorage.setItem(orderKey(), JSON.stringify(ids)); } catch { /* this visit only */ }
+  }
+  function ordered(list) {
+    const ids = savedOrder();
+    if (!ids.length) return list;
+    const at = new Map(ids.map((id, i) => [id, i]));
+    return list.map((o, i) => [o, at.has(o.id) ? at.get(o.id) : ids.length + i]).sort((a, b) => a[1] - b[1]).map(([o]) => o);
+  }
+  // every output, room by room, each room in its arranged order
+  const groupedOutputs = (outs = S()?.outputs || []) => AREAS.map((id) => [id, ordered(outs.filter((o) => roomOf(o) === id))]).filter(([, l]) => l.length);
   const roomOutputs = (id) => (S()?.outputs || []).filter((o) => roomOf(o) === id);
   const stateWord = (o, on) => (o.id === 'garage_door' ? (on ? 'open' : 'closed') : on ? 'on' : 'off');
   const cap = (w) => w[0].toUpperCase() + w.slice(1);
@@ -554,7 +617,7 @@
     sky.dataset.phase = info.phase;
     sky.textContent = info.preview ? `Preview · ${info.label}` : pct < 1 ? info.label : LIGHT_WORD(pct);
     bind('lightGlance').setAttribute('aria-label', `Daylight outside ${pct} %, ${info.label}${info.preview ? ' (preview time)' : ''}`);
-    bind('lightGlance').title = `Daylight outside: ${pct} % of full sun · ${info.label}`;
+    bind('lightGlance').title = `Daylight outside: ${pct} % of full sun · ${info.label}\n${renderTheme()}`;
   }
 
   function renderWeather() {
@@ -664,10 +727,36 @@
     frame.style.setProperty('--glow-a', led ? capLuma(mixHex('#171210', led, 0.7), 100) : skyGlow[0]);
     frame.style.setProperty('--glow-b', led ? capLuma(mixHex('#171210', led, 0.38), 50) : skyGlow[1]);
     frame.style.setProperty('--glow-c', led ? capLuma(mixHex('#171210', led, 0.16), 26) : '#171210');
-    const bg = led ? capLuma(mixHex('#0c0908', led, 0.12), 20) : '#0c0908';
+    const light = root.dataset.theme === 'light';
+    const paper = '#efe8e0', bg = light ? (led ? mixHex(paper, led, 0.14) : paper) : led ? capLuma(mixHex('#0c0908', led, 0.12), 20) : '#0c0908';
     root.style.setProperty('--bg', bg);
     root.dataset.led = led ? 'on' : 'off';
-    themeMeta?.setAttribute('content', led ? bg : '#120e0c');
+    themeMeta?.setAttribute('content', light ? bg : led ? bg : '#120e0c');
+  }
+
+  // ---- light or dark. The room's light sensor (the board's BH1750) decides while it gives readings: dark below
+  // light.dark_below_lux, light above light.light_above_lux (set in the board's board.h). Without a reading, the
+  // daylight outside decides instead (the weather's measured sun, or else the clock): dark below 8 %, light above
+  // 20 %. Between the two thresholds it stays as it is, so it doesn't flicker at dusk.
+  //   ?theme=light | ?theme=dark   pins it, for testing
+  const themePin = /^(light|dark)$/.test(new URLSearchParams(location.search).get('theme') || '') ? new URLSearchParams(location.search).get('theme') : null;
+  let theme = null;
+  function themeInput() {
+    const L = S()?.light;
+    if (L?.ok && Number.isFinite(L.lux)) {
+      return { from: 'sensor', v: L.lux, dark: L.dark_below_lux ?? 30, light: L.light_above_lux ?? 80, why: `${Math.round(L.lux)} lux in the room` };
+    }
+    const info = Daylight.at(Daylight.now()), pct = daylightPct(info);
+    const fromWeather = Weather.state() === 'ok' && Weather.current()?.rad != null && !info.preview;
+    const lost = L?.sensor && L.sensor !== 'none' ? ' (the light sensor isn’t answering)' : '';
+    return { from: fromWeather ? 'weather' : 'clock', v: pct, dark: 8, light: 20, why: `${pct} % daylight outside, from the ${fromWeather ? 'weather' : 'clock'}${lost}` };
+  }
+  function renderTheme() {
+    const t = themeInput(), root = document.documentElement;
+    const next = themePin || (t.v < t.dark ? 'dark' : t.v > t.light ? 'light' : theme || (t.v < (t.dark + t.light) / 2 ? 'dark' : 'light'));
+    root.dataset.themeFrom = themePin ? 'pinned' : t.from;
+    if (next !== theme) { theme = next; root.dataset.theme = next; renderLed(); }
+    return `${next === 'light' ? 'Light' : 'Dark'} theme: ${themePin ? `pinned by ?theme=${themePin}` : t.why}`;
   }
 
   function renderRoom() {
@@ -796,8 +885,15 @@
   let sceneMounted = false;
   function renderScene() {
     if (!sceneMounted) {
-      Scene.mount(bind('scene'), { onToggle: (id) => { const o = S()?.outputs.find((x) => x.id === id); if (o) setOutput(id, { on: !o.on }); } });
-      House.mount(bind('house'), { onRoom: (id) => { location.hash = `#/room/${id}`; } });
+      Scene.mount(bind('scene'), {
+        onToggle: (id) => { const o = S()?.outputs.find((x) => x.id === id); if (o) setOutput(id, { on: !o.on }); },
+        onHold: (id) => askDelete(id, document.activeElement?.closest?.('.dev') ? document.activeElement : null),   // hold, right-click or Delete
+        canHold: (id) => canDelete(S()?.outputs.find((x) => x.id === id)),
+      });
+      House.mount(bind('house'), {
+        onRoom: (id) => { location.hash = `#/room/${id}`; },
+        onToggle: (id) => { const o = S()?.outputs.find((x) => x.id === id); if (o) setOutput(id, { on: !o.on }); },   // the security lights
+      });
       sceneMounted = true;
       Scene.show(roomId);
       if (view?.name === 'overview') House.reset();
@@ -812,8 +908,8 @@
     if (!S()) return;
     const outs = S().outputs;
     // the panel: every output, under its room's name
-    const byRoom = ORDER.map((id) => [id, outs.filter((o) => roomOf(o) === id)]).filter(([, l]) => l.length);
-    fillDevices(bind('controls'), byRoom.flatMap(([, l]) => l), byRoom.length > 1 ? byRoom.map(([id, l]) => [ROOMS[id].name, l[0].id]) : []);
+    const byRoom = groupedOutputs(outs);
+    fillDevices(bind('controls'), byRoom.flatMap(([, l]) => l), byRoom.length > 1 ? byRoom.map(([id, l]) => [areaName(id), l[0].id]) : []);
     bind('outputCount').textContent = `${outs.filter((o) => o.on).length} of ${outs.length} on`;
     renderRoomView();
   }
@@ -842,7 +938,7 @@
     bind('roomsLink').setAttribute('href', `#/room/${roomId}`);
     const list = bind('roomDevices');
     if (!S()) { list.innerHTML = ''; return; }
-    const mine = roomOutputs(roomId);
+    const mine = ordered(roomOutputs(roomId));
     if (!mine.length && !canAdd()) { built.delete(list); list.innerHTML = `<li class="users-empty">No appliances in ${esc(inRoom(roomId))} yet.</li>`; return; }
     fillDevices(list, mine, [], { room: true });
   }
@@ -860,9 +956,9 @@
           <div>
             <div class="dev-name">${esc(o.name)}</div>
             <div class="dev-sub"></div>
-            ${room && o.added ? '<button class="a-remove" type="button" data-remove>Remove</button>' : ''}
+            ${room && canDelete(o) ? `<button class="dev-del" type="button" data-remove aria-label="Delete ${esc(o.name)}">${icon('trash')}Delete</button>` : ''}
           </div>
-          <input class="switch" type="checkbox" role="switch" aria-label="${esc(o.name)}${roomOf(o) !== 'living' ? `, ${esc(ROOMS[roomOf(o)].name)}` : ''}">
+          <input class="switch" type="checkbox" role="switch" aria-label="${esc(o.name)}${roomOf(o) !== 'living' ? `, ${esc(areaName(roomOf(o)))}` : ''}">
           ${o.kind === 'dimmer' || o.kind === 'rgb' ? `
           <div class="level">
             ${o.kind === 'rgb' ? `<label class="swatch" title="Colour"><input type="color" aria-label="${esc(o.name)} colour"></label>` : ''}
@@ -913,7 +1009,7 @@
       const err = app.rowError.get(o.id);
       sub.classList.toggle('err', !!err);
       const hw = o.local ? 'On this phone: switches in the app only' : o.pin == null ? 'Not wired yet: switches in the app only'
-        : o.kind === 'rgb' ? `RGB, ports ${portsOf(o).map(portNo).join(' / ')}` : `${o.kind === 'dimmer' ? 'Dimmer' : 'Relay'}, ${portWord(o.pin)}`;
+        : o.kind === 'rgb' ? `RGB, GPIO ${portsOf(o).map(portNo).join(' / ')}` : `${o.kind === 'dimmer' ? 'Dimmer' : 'Relay'}, ${portWord(o.pin)}`;
       sub.textContent = err || (isPending(o.id) ? 'Sending…' : o.added && o.by === 'app' && !o.on && Date.now() - (o.changedAt || 0) < 60000 ? `Added by ${o.added_by || 'someone'} · ${hw}` : o.by && o.by !== 'boot' ? `${provenance(o)}` : hw);
     }
   }
@@ -992,7 +1088,7 @@
   }
 
   // ---- the voice panel: is it listening, what it last heard, and every phrase the board understands
-  const DOES = { on: 'Switch on', off: 'Switch off', toggle: 'Toggle' };
+  const DOES = { on: 'Switch on', off: 'Switch off', toggle: 'Toggle', ask: 'Ask', fun: 'Just for fun' };
   function renderVoice() {
     const v = voiceOf();
     if (!v) return;
@@ -1026,7 +1122,7 @@
   function actionText(a) {
     if (a.kind === 'output') {
       const o = S()?.outputs.find((x) => x.id === a.output);
-      const where = o && roomOf(o) !== 'living' ? ` · ${ROOMS[roomOf(o)].name}` : '';
+      const where = o && roomOf(o) !== 'living' ? ` · ${areaName(roomOf(o))}` : '';
       const name = o?.name || a.output;
       return (a.level != null && a.on ? `${name} to ${nf0.format(a.level)}${NB}%` : `${name} ${o ? stateWord(o, a.on) : a.on ? 'on' : 'off'}`) + where;
     }
@@ -1542,7 +1638,7 @@
     if (v.some((x) => x === '') || new Set(v).size < 3) return { error: addPortNote() };
     return { ...base, pin: Number(v[0]), pins: v.map(Number) };
   }
-  const wiringWord = (a, local) => (local ? 'kept on this phone' : a.pins?.length ? `ports ${a.pins.map(portNo).join(', ')}` : a.pin == null ? 'not wired yet' : portWord(a.pin));
+  const wiringWord = (a, local) => (local ? 'kept on this phone' : a.pins?.length ? `GPIO ${a.pins.map(portNo).join(', ')}` : a.pin == null ? 'not wired yet' : portWord(a.pin));
   async function saveAppliance(appliance) {
     const status = bind('addStatus'), local = !nodeStores();
     status.textContent = local ? 'Saving on this phone…' : 'Saving on the node…'; status.className = 'form-status';
@@ -1588,17 +1684,52 @@
   bind('roomDevices').addEventListener('click', (e) => {
     if (e.target.closest('[data-add]')) { addForm.hidden ? openAddForm() : closeAddForm(); return; }
     const b = e.target.closest('[data-remove]');
-    if (!b) return;
-    if (b.dataset.confirm !== 'true') {                // two steps, so a stray tap removes nothing
-      b.dataset.confirm = 'true'; b.textContent = 'Tap again to remove';
-      setTimeout(() => { if (b.isConnected) { b.dataset.confirm = 'false'; b.textContent = 'Remove'; } }, 3500);
-      return;
-    }
-    const id = b.closest('.device').dataset.id, name = S()?.outputs.find((o) => o.id === id)?.name || 'Appliance';
-    applianceOp('remove', id)
-      .then(() => addLog(`Removed ${quote(name)}`, `From ${inRoom(roomId)}`, false, 'app'))
-      .catch((err) => addLog(`${name} not removed`, err.message, true, 'app'));
+    if (b) askDelete(b.closest('.device').dataset.id, b);
   });
+
+  // ------------------------------------------------------------------ deleting a device added from the app
+  // From its row in the room, its card on the Appliances screen, or the room drawing (hold it, right-click it, or
+  // press Delete on it). Always asks first. Only what was added from the app can go: the node's own outputs are
+  // part of its firmware. On the node it goes for every phone (and its automations with it); one kept on this
+  // phone goes from this phone.
+  const canDelete = (o) => !!o?.added && (o.local || nodeStores());
+  const delDialog = bind('delDialog');
+  let deleting = null;                                   // { id, back: the button to focus again if it's kept }
+  function askDelete(id, back = null) {
+    const o = S()?.outputs.find((x) => x.id === id);
+    if (!canDelete(o)) return;
+    deleting = { id, back };
+    const rules = (S().automations || []).filter((a) => a.then?.output === id).length;
+    bind('delTitle').textContent = `Delete ${quote(o.name)}?`;
+    bind('delText').textContent = `It comes out of ${inRoom(roomOf(o))}${o.local ? ' and off this phone' : ', off the board and off every phone'}.`
+      + (rules ? ` ${rules === 1 ? 'Its automation goes' : `Its ${rules} automations go`} with it.` : '')
+      + ' You can add it again later.';
+    bind('delStatus').textContent = '';
+    bind('delGo').disabled = false;
+    bind('delGo').textContent = 'Delete';
+    delDialog.showModal();
+    bind('delKeep').focus();                             // the safe choice has the focus
+  }
+  async function confirmDelete() {
+    const o = S()?.outputs.find((x) => x.id === deleting?.id);
+    if (!o) { delDialog.close(); return; }
+    const status = bind('delStatus'), go = bind('delGo');
+    go.disabled = true; go.textContent = 'Deleting…';
+    try {
+      await applianceOp('remove', o.id);
+      addLog(`Deleted ${quote(o.name)}`, `From ${inRoom(roomOf(o))}`, false, 'app');
+      if (applEditing === o.id) { applEditing = null; applKey = ''; renderAppliances(); }
+      deleting.back = null;
+      delDialog.close();
+    } catch (err) {
+      go.disabled = false; go.textContent = 'Delete';
+      status.textContent = `${err.message}.`; status.className = 'form-status err';
+    }
+  }
+  bind('delGo').addEventListener('click', confirmDelete);
+  bind('delKeep').addEventListener('click', () => delDialog.close());
+  delDialog.addEventListener('click', (e) => { if (e.target === delDialog) delDialog.close(); });
+  delDialog.addEventListener('close', () => { const b = deleting?.back; deleting = null; if (b?.isConnected) b.focus(); });
 
   // ------------------------------------------------------------------ the Appliances screen (#/appliances)
   // Every output, room by room, each with its switch. "Add a device" asks which room, then that room's own add
@@ -1607,9 +1738,10 @@
   // port drives it, and, if it was placed on a floor, where it stands and in which room (placed again by tapping).
   // On a node that can't store appliances, only the devices kept on this phone can be set up here.
   let applEditing = null, applKey = '', afterRoute = null, moving = null;
+  let applSel = null, modelKey = '', arranging = false, dragging = null;   // the appliance shown on the right; arranging the cards
   const KIND_WORD = { switch: 'On and off', dimmer: 'Dimmable', rgb: 'Colour light' };
   const isLight = (o) => (o.fixture ? !!FIXTURES[o.fixture.type]?.light : !!ROOMS[roomOf(o)]?.devices?.[o.id]?.light);
-  const wiredTo = (o) => (o.local ? 'No port' : o.pins?.length ? `Ports ${o.pins.map(portNo).join(', ')}` : o.pin == null ? 'Not wired yet' : portWord(o.pin));
+  const wiredTo = (o) => (o.local ? 'No port' : o.pins?.length ? `GPIO ${o.pins.map(portNo).join(', ')}` : o.pin == null ? 'Not wired yet' : portWord(o.pin));
   const applMeta = (o) => [KIND_WORD[o.kind] || o.kind, wiredTo(o), o.local ? 'Kept on this phone' : o.added ? (o.added_by ? `Added by ${o.added_by}` : 'Added from the app') : 'From the node’s setup'].join(' · ');
   const fixed = (text, why) => `<p class="appl-fixed">${esc(text)}${why ? `<small>${esc(why)}</small>` : ''}</p>`;
   const pinNote = (v) => (v === '' ? 'It switches in the app only, until it’s wired.' : `The node switches ${portWord(Number(v))}.`);
@@ -1629,16 +1761,16 @@
     const pins = [...new Set([...portsOf(o), ...(S().free_pins || [])])].sort((a, b) => a - b);
     const roomField = canMove
       ? `<label class="f-label" for="${fid}-room">Room</label><select class="input" id="${fid}-room" name="room">${ORDER.map((id) => `<option value="${id}"${id === room ? ' selected' : ''}>${esc(ROOMS[id].name)}</option>`).join('')}</select>`
-      : `<span class="f-label">Room</span>${fixed(ROOMS[room].name, o.added ? 'One of the room’s own fittings' : 'Set in the node’s config.h')}`;
+      : `<span class="f-label">Room</span>${fixed(areaName(room), o.added ? 'One of the room’s own fittings' : 'Set in the node’s config.h')}`;
     const kindField = o.added && isLight(o) && o.kind !== 'rgb'
       ? `<label class="f-label" for="${fid}-kind">Control</label><select class="input" id="${fid}-kind" name="kind">${['switch', 'dimmer'].map((k) => `<option value="${k}"${k === o.kind ? ' selected' : ''}>${KIND_WORD[k]}</option>`).join('')}</select>`
       : `<span class="f-label">Control</span>${fixed(KIND_WORD[o.kind] || o.kind, o.kind === 'rgb' ? 'Brightness and colour' : o.added ? 'Not a light, so on and off' : '')}`;
     const none = `<option value=""${o.pin == null ? ' selected' : ''}>Not wired yet</option>`;
     const pinField = o.local ? `<span class="f-label">Port</span>${fixed('None', 'This board can’t store devices yet, so this phone keeps it')}`
       : o.added && o.kind === 'rgb'
-      ? `<span class="f-label" id="${fid}-ports">Ports: red, green, blue</span><div class="rgb-ports" role="group" aria-labelledby="${fid}-ports">${RGB_PORTS.map((n, i) => `<select class="input" name="${n}" aria-label="${['Red', 'Green', 'Blue'][i]} port" aria-describedby="${fid}-note">${pins.map((p) => portOption(p, p === o.pins?.[i])).join('')}${none}</select>`).join('')}</div>`
+      ? `<span class="f-label" id="${fid}-ports">GPIO pins: red, green, blue</span><div class="rgb-ports" role="group" aria-labelledby="${fid}-ports">${RGB_PORTS.map((n, i) => `<select class="input" name="${n}" aria-label="${['Red', 'Green', 'Blue'][i]} port" aria-describedby="${fid}-note">${pins.map((p) => portOption(p, p === o.pins?.[i])).join('')}${none}</select>`).join('')}</div>`
       : o.added
-      ? `<label class="f-label" for="${fid}-pin">Port</label><select class="input" id="${fid}-pin" name="pin" aria-describedby="${fid}-note">${pins.map((p) => portOption(p, p === o.pin)).join('')}${none}</select>`
+      ? `<label class="f-label" for="${fid}-pin">GPIO pin</label><select class="input" id="${fid}-pin" name="pin" aria-describedby="${fid}-note">${pins.map((p) => portOption(p, p === o.pin)).join('')}${none}</select>`
       : `<span class="f-label">Port</span>${fixed(wiredTo(o), '')}`;
     const note = o.local ? 'It shows in its room and switches in this app. You can rename it, move it, or remove it.'
       : o.added ? (o.kind === 'rgb' ? (o.pins?.length ? `Red on ${portWord(o.pins[0])}, green on ${portWord(o.pins[1])}, blue on ${portWord(o.pins[2])}.` : pinNote('')) : pinNote(o.pin == null ? '' : String(o.pin)))
@@ -1654,28 +1786,38 @@
         <button class="btn primary" type="submit" data-save>Save</button>
         <button class="btn" type="button" data-cfg-cancel>Cancel</button>
         ${canMove ? '<button class="btn" type="button" data-move>Move it in the room</button>' : ''}
-        ${o.added ? '<button class="a-remove" type="button" data-remove>Remove</button>' : ''}
+        ${canDelete(o) ? `<button class="dev-del" type="button" data-remove>${icon('trash')}Delete</button>` : ''}
       </div>
     </form>`;
   }
 
-  function applCard(o, can) {
+  function applCard(o, can, pos) {
     const open = applEditing === o.id, kind = rowKind(o);
     can = can || !!o.local;                                // a device kept on this phone is set up here, whatever the node
+    // arranging: a handle to drag it by, and arrows to move it up or down its room (pos: [index, count] in the room)
+    const [i, n] = pos || [0, 1];
     return `<li class="appl" data-id="${esc(o.id)}" data-kind="${esc(kind)}">
       <div class="appl-row">
-        <span class="dev-glyph">${icon(glyphOf(o))}</span>
-        <div class="appl-text"><div class="dev-name">${esc(o.name)}</div><div class="appl-meta">${esc(applMeta(o))}</div></div>
-        <input class="switch" type="checkbox" role="switch" aria-label="${esc(o.name)}, ${esc(ROOMS[roomOf(o)].name)}">
+        ${arranging ? `<span class="appl-grip" data-grip title="Drag to move">${icon('grip')}</span>` : ''}
+        <button class="appl-pick" type="button" data-pick aria-pressed="false" aria-controls="appl-model-h" title="Show what it looks like and its pin">
+          <span class="dev-glyph">${icon(glyphOf(o))}</span>
+          <span class="appl-text"><span class="dev-name">${esc(o.name)}</span><span class="appl-meta">${esc(applMeta(o))}</span></span>
+        </button>
+        ${arranging ? `<span class="appl-moves">
+          <button class="icon-btn" type="button" data-move-by="-1"${i === 0 ? ' disabled' : ''} title="Move up">${icon('up')}<span class="sr">Move ${esc(o.name)} up</span></button>
+          <button class="icon-btn" type="button" data-move-by="1"${i === n - 1 ? ' disabled' : ''} title="Move down">${icon('down')}<span class="sr">Move ${esc(o.name)} down</span></button>
+        </span>` : `
+        <input class="switch" type="checkbox" role="switch" aria-label="${esc(o.name)}, ${esc(areaName(roomOf(o)))}">
         ${can ? `<button class="icon-btn appl-cfg" type="button" data-cfg aria-expanded="${open}" aria-controls="cfg-${esc(o.id)}" title="Configure">${icon('tune')}<span class="sr">Configure ${esc(o.name)}</span></button>` : ''}
+        ${canDelete(o) ? `<button class="icon-btn appl-del" type="button" data-remove title="Delete">${icon('trash')}<span class="sr">Delete ${esc(o.name)}</span></button>` : ''}`}
       </div>
-      ${open ? applForm(o) : ''}
+      ${open && !arranging ? applForm(o) : ''}
     </li>`;
   }
 
   function renderAppliances() {
     const list = bind('applList');
-    if (!list) return;
+    if (!list || dragging) return;                       // a card being dragged isn't rebuilt under the finger
     const st = S(), can = nodeStores();
     bind('applAdd').disabled = !st;
     if (!st) setRoomPicker(false);
@@ -1690,16 +1832,16 @@
     bind('applSub').textContent = (outs.length ? `${outs.length} ${outs.length === 1 ? 'device' : 'devices'}, ${on} on.` : 'Nothing is connected yet.')
       + (can ? ' Add one, or use the sliders on a card to set it up.' : ' This board can’t store new devices yet, so the ones you add are kept on this phone.');
     const key = outs.map((o) => [o.id, o.name, o.kind, o.pin, (o.pins || []).join('/'), o.room, o.added ? 1 : 0, o.local ? 1 : 0, o.added_by, o.fixture ? `${o.fixture.x},${o.fixture.y}` : ''].join(':')).join('|')
-      + `#${can}#${applEditing}#${applEditing ? (st.free_pins || []).join(',') : ''}`;
+      + `#${can}#${applEditing}#${applEditing ? (st.free_pins || []).join(',') : ''}#${arranging}#${savedOrder().join(',')}`;
     if (key !== applKey) {
       applKey = key;
       // a form being filled in keeps what was typed if the list is rebuilt under it (another phone changed something)
       const old = list.querySelector('.appl-form'), kept = old && old.dataset.for === applEditing ? Object.fromEntries(new FormData(old)) : null;
       const focused = document.activeElement?.closest?.('.appl-form') ? document.activeElement.name : null;
-      const groups = ORDER.map((id) => [id, outs.filter((o) => roomOf(o) === id)]).filter(([, l]) => l.length);
+      const groups = groupedOutputs(outs);
       list.innerHTML = groups.map(([rid, l]) => `<section class="appl-room" aria-labelledby="ar-${rid}">
-          <header class="appl-room-head"><h3 id="ar-${rid}">${esc(ROOMS[rid].name)}</h3><a class="card-link" href="#/room/${rid}">Open the room</a></header>
-          <ul class="appl-cards">${l.map((o) => applCard(o, can)).join('')}</ul>
+          <header class="appl-room-head"><h3 id="ar-${rid}">${esc(areaName(rid))}</h3><a class="card-link" href="${rid === 'outside' ? '#/' : `#/room/${rid}`}">${rid === 'outside' ? 'See the house' : 'Open the room'}</a></header>
+          <ul class="appl-cards" data-room="${rid}">${l.map((o, i) => applCard(o, can, [i, l.length])).join('')}</ul>
         </section>`).join('') || '<p class="users-empty">Nothing is connected yet. Add your first device.</p>';
       const form = list.querySelector('.appl-form');
       if (form && kept) {
@@ -1708,15 +1850,167 @@
         if (focused) form.elements[focused]?.focus();
       }
     }
+    if (!outs.some((o) => o.id === applSel)) applSel = groupedOutputs(outs)[0]?.[1][0]?.id || null;
     for (const o of outs) {
       const card = list.querySelector(`.appl[data-id="${CSS.escape(o.id)}"]`);
       if (!card) continue;
       card.dataset.on = String(!!o.on);
+      card.dataset.sel = String(o.id === applSel);
+      card.querySelector('[data-pick]').setAttribute('aria-pressed', String(o.id === applSel));
+      if (o.color) card.style.setProperty('--led', o.color);
       const sw = card.querySelector('.switch');
-      sw.checked = !!o.on;
-      sw.disabled = app.conn === 'unset';
+      if (sw) { sw.checked = !!o.on; sw.disabled = app.conn === 'unset'; }
     }
+    renderModel();
   }
+
+  // ------------------------------------------------------------------ the chosen appliance, on the right
+  // What it looks like: its own drawing from its room (rooms.js; the security lights from exterior.js), on its own,
+  // lit the way it is now. And what it's wired to: its GPIO pin(s), among all the board's output pins.
+  const MODEL_DAY = 0.45;                                 // dusk: the materials read, and a light's glow shows
+  function modelParts(o) {
+    if (Exterior.LIGHTS.some((l) => l.id === o.id)) { const f = Exterior.model(o.id); return { pool: f.light, body: f.body, ext: true }; }
+    const r = ROOMS[roomOf(o)];
+    let def = r ? Rooms.deviceOf(o, r) : null;
+    if (!def) {                                           // nothing drawn for it in its room: something that looks like it
+      const type = o.kind === 'rgb' ? 'rgblamp' : o.kind === 'dimmer' ? 'lamp' : 'socket';
+      def = Rooms.fixture({ id: o.id, fixture: { type, x: 3, y: 3 } }, { w: 6, d: 6 });
+    }
+    const d = def?.draw({ house: false, H: Rooms.H }) || {};
+    return { pool: d.pool, body: d.body };              // (not its wash over the room's walls: there are none here)
+  }
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  const levelWord = (o) => (o.kind === 'switch' || !o.on ? '' : ` at ${o.level ?? 100} %`);
+  function renderModel() {
+    const box = bind('applModel'), st = S(), o = st?.outputs.find((x) => x.id === applSel);
+    box.hidden = !o;
+    if (!o) { modelKey = ''; return; }
+    const art = bind('applArt');
+    // the picture: built when it's a different appliance (or it moved), and only while it can be measured
+    const key = [o.id, o.kind, roomOf(o), JSON.stringify(o.fixture || null), art.clientWidth, art.clientHeight].join('|');
+    if (key !== modelKey && art.clientWidth) {
+      const p = modelParts(o);
+      art.innerHTML = `<svg role="img" aria-label="${esc(`What ${o.name} looks like`)}"><defs>${Iso.DEFS}${p.ext ? Exterior.DEFS : ''}</defs>
+        <g class="wash">${p.pool || ''}</g><g class="dev" data-id="${esc(o.id)}">${p.body || ''}</g></svg>`;
+      const svg = art.querySelector('svg');
+      Iso.paint(svg, MODEL_DAY);
+      if (p.ext) Exterior.paint(svg, { day: MODEL_DAY, golden: 0 });
+      const b = svg.querySelector('.dev').getBBox();
+      if (b.width || b.height) {
+        modelKey = key;
+        const aspect = art.clientWidth / Math.max(1, art.clientHeight);
+        const h = Math.max(b.height, b.width / aspect) * 1.6, w = h * aspect;   // it fills about two thirds of the frame
+        svg.setAttribute('viewBox', [b.x + b.width / 2 - w / 2, b.y + b.height / 2 - h / 2, w, h].map(r3).join(' '));
+      }
+    }
+    // lit as it is now
+    const svg = art.querySelector('svg');
+    if (svg) {
+      const level = o.kind === 'dimmer' || o.kind === 'rgb' ? (o.level ?? 100) / 100 : 1, on = !!o.on && level > 0, strength = on ? 0.3 + 0.7 * level : 0;
+      svg.style.setProperty(`--rgb-${o.id}`, o.color || '#ff4fa3');
+      const dev = svg.querySelector('.dev');
+      dev.dataset.on = String(on);
+      dev.style.setProperty('--level', String(strength));
+      svg.querySelectorAll('.wash').forEach((w) => { w.dataset.on = String(on); w.style.opacity = String(strength); });
+    }
+    // what it is, and its switch
+    bind('applModelKicker').textContent = `${areaName(roomOf(o))} · ${KIND_WORD[o.kind] || o.kind}`;
+    bind('applModelName').textContent = o.name;
+    const sw = bind('applModelSwitch');
+    sw.checked = !!o.on; sw.disabled = app.conn === 'unset';
+    sw.setAttribute('aria-label', `${o.name}, ${stateWord(o, o.on)}`);
+    bind('applModelState').textContent = `${cap(stateWord(o, o.on))}${levelWord(o)}${o.kind === 'rgb' && o.on && o.color ? `, ${o.color.toUpperCase()}` : ''}`;
+    // what it's wired to: the pin(s) by name, and where they are among the board's output pins
+    const mine = o.local ? [] : portsOf(o), COLS = ['#ff5a5a', '#4fdc7a', '#5a8cff'];
+    const colourOf = (p) => (o.kind === 'rgb' && mine.length === 3 ? COLS[mine.indexOf(p)] : null);
+    bind('applWire').innerHTML = o.local ? 'No pin' : !mine.length ? 'Not wired yet'
+      : mine.map((p) => `<span class="chip"${colourOf(p) ? ` style="--c:${colourOf(p)}"` : ''}><i></i>GPIO ${p}</span>`).join('');
+    bind('applWireSub').textContent = o.local ? 'This board can’t store devices yet, so this phone keeps it: it switches in the app only.'
+      : !mine.length ? (o.added ? 'It switches in the app only until it’s given a pin: Set it up.' : 'The node’s firmware gives it no pin.')
+      : o.kind === 'rgb' ? 'Three PWM channels: red, green and blue, in that order.'
+      : o.kind === 'dimmer' ? 'PWM: the brightness is how long each pulse stays on.'
+      : 'On and off: a relay, or a transistor, on that pin.';
+    const all = [...new Set([...(st.free_pins || []), ...st.outputs.filter((x) => !x.local).flatMap(portsOf)])].sort((a, b) => a - b);
+    const free = new Set(st.free_pins || []);
+    bind('applPads').innerHTML = all.map((p) => `<span class="pad" data-state="${mine.includes(p) ? 'mine' : free.has(p) ? 'free' : 'used'}"${colourOf(p) ? ` style="--c:${colourOf(p)}"` : ''} title="GPIO ${p}">${p}</span>`).join('');
+    bind('applPads').hidden = bind('applPadsKey').hidden = !all.length;
+    bind('applModelBy').textContent = o.local ? 'Kept on this phone' : o.added ? `Added from the app${o.added_by ? ` by ${o.added_by}` : ''}` : 'Part of the node’s own setup (its firmware)';
+    bind('applModelCfg').hidden = !(nodeStores() || o.local) || arranging;
+    const room = bind('applModelRoom'), area = roomOf(o);
+    room.href = area === 'outside' ? '#/' : `#/room/${area}`;
+    room.textContent = area === 'outside' ? 'See it on the house' : `Open ${inRoom(area)}`;
+  }
+  bind('applModelSwitch').addEventListener('change', (e) => { if (applSel) setOutput(applSel, { on: e.target.checked }); });
+  bind('applModelCfg').addEventListener('click', () => {
+    const card = bind('applList').querySelector(`.appl[data-id="${CSS.escape(applSel)}"]`), btn = card?.querySelector('[data-cfg]');
+    if (btn && btn.getAttribute('aria-expanded') !== 'true') btn.click();
+    else card?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  });
+  new ResizeObserver(() => { modelKey = ''; if (!document.querySelector('.appliances').hidden) renderModel(); }).observe(bind('applArt'));
+
+  // ------------------------------------------------------------------ arranging the appliances
+  // "Arrange" turns the cards into handles and arrows; the order is saved on this phone as it changes.
+  function setArranging(onOff) {
+    arranging = onOff;
+    if (onOff) applEditing = null;
+    bind('applArrange').setAttribute('aria-pressed', String(onOff));
+    bind('applArrangeText').textContent = onOff ? 'Done' : 'Arrange';
+    bind('applArrangeHint').hidden = !onOff;
+    applKey = '';
+    renderAppliances();
+  }
+  bind('applArrange').addEventListener('click', () => setArranging(!arranging));
+  // the whole order, with one room's ids replaced by a new order for that room
+  const orderWith = (room, ids) => groupedOutputs().flatMap(([id, l]) => (id === room ? ids : l.map((o) => o.id)));
+  function moveBy(id, by) {
+    const o = S()?.outputs.find((x) => x.id === id);
+    if (!o) return;
+    const room = roomOf(o), ids = ordered(S().outputs.filter((x) => roomOf(x) === room)).map((x) => x.id);
+    const i = ids.indexOf(id), j = i + by;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    saveOrder(orderWith(room, ids));
+    applKey = '';
+    renderOutputs();
+    bind('applLive').textContent = `${o.name}: ${j + 1} of ${ids.length} in ${areaName(room)}.`;
+    // keep the focus on the arrow that was pressed (or the other one, at the end of the room)
+    const card = bind('applList').querySelector(`.appl[data-id="${CSS.escape(id)}"]`);
+    (card?.querySelector(`[data-move-by="${by}"]:not(:disabled)`) || card?.querySelector('[data-move-by]:not(:disabled)'))?.focus();
+  }
+  // dragging a card by its handle, within its room: it moves past a card when the pointer goes over that card
+  const applListEl = bind('applList');
+  applListEl.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('[data-grip]');
+    if (!grip || !arranging || e.button > 0) return;
+    e.preventDefault();
+    const card = grip.closest('.appl');
+    dragging = { card, ul: card.parentNode, id: card.dataset.id, pointer: e.pointerId };
+    grip.setPointerCapture(e.pointerId);
+    card.classList.add('dragging');
+    document.querySelector('.appliances').classList.add('drag-on');
+  });
+  applListEl.addEventListener('pointermove', (e) => {
+    if (!dragging || e.pointerId !== dragging.pointer) return;
+    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.appl');
+    if (!over || over === dragging.card || over.parentNode !== dragging.ul) return;
+    const cards = [...dragging.ul.children], after = cards.indexOf(over) > cards.indexOf(dragging.card);
+    dragging.ul.insertBefore(dragging.card, after ? over.nextSibling : over);
+  });
+  const endDrag = (e) => {
+    if (!dragging || e.pointerId !== dragging.pointer) return;
+    const { card, ul, id } = dragging;
+    dragging = null;
+    card.classList.remove('dragging');
+    document.querySelector('.appliances').classList.remove('drag-on');
+    const ids = [...ul.children].map((c) => c.dataset.id);
+    saveOrder(orderWith(ul.dataset.room, ids));
+    applKey = '';
+    renderOutputs();
+    const name = S()?.outputs.find((x) => x.id === id)?.name || 'It';
+    bind('applLive').textContent = `${name}: ${ids.indexOf(id) + 1} of ${ids.length}.`;
+  };
+  applListEl.addEventListener('pointerup', endDrag);
+  applListEl.addEventListener('pointercancel', endDrag);
 
   function syncApplForm(form) {
     const o = S()?.outputs.find((x) => x.id === form.dataset.for), f = form.elements;
@@ -1753,7 +2047,7 @@
       await applianceOp('update', o.id, changes);
       const what = [changes.name && `renamed from ${quote(o.name)}`, changes.kind && KIND_WORD[changes.kind].toLowerCase(),
         'pin' in changes && (changes.pin == null ? 'not wired yet' : `on ${portWord(changes.pin)}`),
-        'pins' in changes && (changes.pins ? `on ports ${changes.pins.map(portNo).join(', ')}` : 'not wired yet')].filter(Boolean).join(', ');
+        'pins' in changes && (changes.pins ? `on GPIO ${changes.pins.map(portNo).join(', ')}` : 'not wired yet')].filter(Boolean).join(', ');
       addLog(`Changed ${quote(name)}`, cap(what), false, 'app');
       closeEditor();
     } catch (err) {
@@ -1835,6 +2129,14 @@
   applList.addEventListener('click', (e) => {
     const card = e.target.closest('.appl'), id = card?.dataset.id;
     if (!id) return;
+    const by = e.target.closest('[data-move-by]');
+    if (by) { moveBy(id, Number(by.dataset.moveBy)); return; }
+    if (e.target.closest('[data-pick]')) {             // show it on the right (on a phone: above the list)
+      applSel = id;
+      renderAppliances();
+      if (!matchMedia('(min-width: 1180px)').matches) bind('applModel').scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+      return;
+    }
     if (e.target.closest('[data-cfg]')) {
       if (applEditing === id) { closeEditor(); return; }
       applEditing = id; applKey = '';
@@ -1852,15 +2154,7 @@
       return;
     }
     const b = e.target.closest('[data-remove]');
-    if (!b || !o) return;
-    if (b.dataset.confirm !== 'true') {                // two steps, so a stray tap removes nothing
-      b.dataset.confirm = 'true'; b.textContent = 'Tap again to remove';
-      setTimeout(() => { if (b.isConnected) { b.dataset.confirm = 'false'; b.textContent = 'Remove'; } }, 3500);
-      return;
-    }
-    applianceOp('remove', id)
-      .then(() => { addLog(`Removed ${quote(o.name)}`, `From ${inRoom(roomOf(o))}`, false, 'app'); applEditing = null; applKey = ''; renderAppliances(); })
-      .catch((err) => { const s = card.querySelector('.form-status'); if (s) { s.textContent = `${err.message}.`; s.className = 'form-status err'; } });
+    if (b && o) askDelete(id, b);
   });
 
   // ------------------------------------------------------------------ typed or spoken commands
@@ -1868,7 +2162,7 @@
   // the PC, which asks Claude (mock-esp: POST /api/command), when the node says it can ("ai_commands").
   // Either way the result is a list of the node's own messages, checked here and sent the usual way.
   const cmdForm = bind('cmdForm'), cmdText = bind('cmdText'), cmdMic = bind('cmdMic');
-  const roomNames = Object.fromEntries(Object.entries(ROOMS).map(([id, r]) => [id, r.name]));
+  const roomNames = { ...Object.fromEntries(Object.entries(ROOMS).map(([id, r]) => [id, r.name])), outside: 'Outside' };
   const canAsk = () => !!S()?.features?.includes('ai_commands');
   const TRY = ['What’s on?', 'Dim the nook to 40', 'Lights off', 'Turn off the desk lamp at 10 pm'];
   function cmdIntro() {
@@ -1908,7 +2202,7 @@
     done.innerHTML = '';
     bind('cmdTry').innerHTML = '';
     if (!S()) { say('Not connected to the node yet.', true); return; }
-    const ctx = { outputs: S().outputs, rooms: roomNames, roomId: view?.name === 'room' ? roomId : null, now: new Date() };
+    const ctx = { outputs: S().outputs, rooms: roomNames, roomId: view?.name === 'room' ? roomId : null, now: new Date(), sensors: S().sensors };
     let r = Intent.parse(text, ctx), via = 'phone';
     if ((!r.understood || r.partial) && canAsk()) {
       cmdBusy = true; say('Asking Claude on your PC…');

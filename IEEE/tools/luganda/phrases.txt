@@ -1,0 +1,28 @@
+# Luganda voice commands for HomeNode. ONE TABLE for both the laptop test and the ESP32 firmware:
+# after editing, run   python luganda.py esp   (writes the firmware's luganda.h), then rebuild and flash.
+#
+# !! Have a fluent Luganda speaker check every phrase before the demo. !!
+# Tips for good recognition: keep phrases 2-5 words, make phrases that do different things SOUND different
+# (the recogniser has an English ear: tone and vowel length are lost), and say them the way they're written here.
+#
+# Format:   what | phrase that switches it ON | phrase that switches it OFF
+#   what = an output id from firmware/home-node-s3/main/board.h, or one of:
+#          @all (every light), @good_night, @good_morning, @thanks (these take one phrase only)
+# A second line for the same "what" adds another way of saying it.
+
+light         | koleeza ettaala mu ddiiro          | zikiza ettaala mu ddiiro
+lamp          | koleeza ettaala entono             | zikiza ettaala entono
+fan           | koleeza ekiwujjo                   | zikiza ekiwujjo
+dining_light  | koleeza ettaala ku mmeeza          | zikiza ettaala ku mmeeza
+kitchen_light | koleeza ettaala mu ffumbiro        | zikiza ettaala mu ffumbiro
+garage_light  | koleeza ettaala mu ggaraji         | zikiza ettaala mu ggaraji
+stair_lights  | koleeza ettaala ku madaala         | zikiza ettaala ku madaala
+bed1_light    | koleeza ettaala mu kisenge ekisooka      | zikiza ettaala mu kisenge ekisooka
+bed2_light    | koleeza ettaala mu kisenge eky'okubiri   | zikiza ettaala mu kisenge eky'okubiri
+bed3_light    | koleeza ettaala mu kisenge eky'okusatu   | zikiza ettaala mu kisenge eky'okusatu
+bath_light    | koleeza ettaala mu kinaabiro       | zikiza ettaala mu kinaabiro
+@all          | koleeza ettaala zonna              | zikiza ettaala zonna
+
+@good_night   | sula bulungi
+@good_morning | wasuze otya
+@thanks       | webale nnyo

@@ -19,6 +19,14 @@ The app decides what to show from what is present: `sensors` gets temperature ti
 A node that lets people add appliances from the app also sends `"features": ["appliances"]` and
 `"free_pins": [5, 18, …]`, the output pins nothing uses yet (see `appliance` below).
 
+**Ports.** The app never shows GPIO numbers: it calls a node's output pins *ports*, numbered 1, 2, 3 … in
+pin order over every pin an output uses (`pin` and `pins`) and every pin in `free_pins`. That set is fixed for
+a board, so "Port 3" is the same pad on every phone. (The option's tooltip still gives the GPIO, for wiring.)
+
+**A node without `"appliances"`** can still have devices added in the app: the app keeps them on that phone
+(`localStorage`, one list per `node.id`), draws them in their rooms and switches them in the app only. They
+are never sent to the node (no `set`, no `appliance`, not offered for automations).
+
 ```json
 {
   "proto": 1,
@@ -65,12 +73,14 @@ A node that lets people add appliances from the app also sends `"features": ["ap
 - `node.sensor` is `"dht22"`, `"simulated"` or `"none"`. With `"none"` there is no `sensors` or `comfort` key.
 - `sensors.ok` is `false` when the sensor stopped answering; the last good reading is kept.
 - `outputs[].room` is the room of the house the output is in: `living`, `dining`, `kitchen`, `garage`
-  (ground floor), `hall` (the stairs), `bed1`, `bed2`, `bed3`, `bath` (first floor). It's set in the node's config.h; an
+  (ground floor), `hall` (the stairs), `bed1`, `bed2`, `bed3`, `bath` (first floor), or `outside` (the front of
+  the house: listed as "Outside" after the rooms; it has no room view). It's set in the node's config.h; an
   output without one, or with a room the app doesn't know, is shown in the living room. The app's house
   view groups the outputs by room, and some ids get their own drawing in their room: `light`, `lamp`,
   `fan` (living), `dining_light`, `kitchen_light`, `hood`, `kettle`, `garage_door` (on = open),
-  `garage_light`, `stair_lights`, `nook_light` (hall), `bed1_light`, `bed1_ac`, `bed2_light`, `bed2_lamp`, `bed3_light`, `bed3_ac`,
-  `bath_light`. Any other output still gets a control in its room.
+  `garage_light`, `stair_lights`, `nook_light`, `nook_lamps` (hall: the step lights, and the nook under the stairs: its LED strip and reading lights), `security_lights` and `carport_light` (outside: the floodlights on the front, and the security lamp over the cars), `bed1_light`, `bed1_ac`, `bed2_light`, `bed2_lamp`, `bed3_light`, `bed3_ac`,
+  `bath_light`, and `security_lights` (outside: floodlights on the front of the house that light the drive, the
+  lawn and the steps; the house view gets a switch for them). Any other output still gets a control in its room.
   The temperature sensor is in the living room.
 - `outputs[].kind` is `switch`, `dimmer` or `rgb`. An `rgb` output is an RGB LED: `level` is its brightness,
   `color` is `"#rrggbb"` (lower case), and `pins` are its red, green and blue pins (`pin` is the red one).
@@ -95,6 +105,10 @@ A node that lets people add appliances from the app also sends `"features": ["ap
   `{"above_c":N}` or `{"below_c":N}` (nodes with a sensor only; fires when the reading crosses N, and
   again only after it has been 0.5 °C back on the other side). `then` is `{output, on}`. `by` is the
   name of whoever added it. `last_run_ago_s` is missing until it has run.
+- `light` (optional): the room's light sensor, `{ "sensor": "bh1750", "ok": true, "lux": 240, "dark_below_lux": 30,
+  "light_above_lux": 80 }`. `lux` is only there while `ok`; `ok` turns `false` when the sensor hasn't answered for 5 s.
+  The app's theme follows it: dark below `dark_below_lux`, light above `light_above_lux`, unchanged in between. While
+  it isn't `ok` (or there's no `light` at all) the app follows the daylight outside instead (the weather, else the clock).
 - `clock.synced` is `false` until the node knows the time (from the internet, or from the first app that
   connects). Time rules don't run before that.
 
@@ -132,7 +146,7 @@ The app understands most commands without it (app/js/intent.js) and only sends w
 | `state` | whenever an output changes, whoever changed it | `state`, `change: { output, on, color?, by, req?, rule? }` (`color` for an RGB LED; `rule` is the automation's id when `by` is `automation`) |
 | `people` | someone connected, said their name, left, or switched something | `people` |
 | `automations` | an automation was added, removed, paused, resumed or ran | `automations`, `change: { op, id, by?, name?, enabled? }`; `op` is `add`, `remove`, `enable` or `ran` |
-| `telemetry` | every 2 s | `node: { rssi, uptime_s }`, and `sensors` on nodes with a sensor |
+| `telemetry` | every 2 s | `node: { rssi, uptime_s }`, `sensors` on nodes with a sensor, `light: { ok, lux? }` on nodes with a light sensor |
 | `sample` | every 30 s, on nodes with a sensor | `interval_s`, `sample: [temp, hum]` |
 | `voice` | the wake word was heard, a command was recognised, or listening timed out | `event: "wake" \| "command" \| "timeout"`; with `command` also `phrase` and `does` |
 | `ack` | reply to `set` or `automation` | `req`, `ok`, then `output` (set), `id` (automation add) or `error` |
@@ -153,7 +167,7 @@ app logs it as a change from another phone. A voice command arrives as a `voice`
 | `get` | | `state` |
 | `identify` | `name` (may be empty, ≤ 24 characters), `device` (e.g. `"iPhone"`), `key` (a random id this browser keeps), `time` (ms since 1970), `tz_min` (minutes east of UTC) | `people` to everyone. The app sends it on every connect and when the name changes. A node without a clock sets it from `time` and `tz_min` |
 | `automation` | `req`, `op`: `add` with `automation: { name?, when, then }`; `remove` with `id`; `enable` with `id`, `enabled` | `ack` to the sender, `automations` with `change` to everyone. `by` is the sender's `identify` name, or `"Someone"` |
-| `appliance` | `req`, `op`: `add` with `appliance: { name, kind: "switch"\|"dimmer", pin: <one of free_pins> \| null, room, id? , fixture?: { type, x, y } }`; `remove` with `id`; `update` with `id` and `appliance: { name?, kind?, pin?, room?, fixture?: { x, y } }` | `ack` to the sender, `state` with `change` to everyone. Only on a node whose state has `"appliances"` in `features`. `id` names one of the room's drawn fittings that has no output yet; without it the node makes `added<n>` and the app draws `fixture` (`pendant`, `lamp`, `strip`, `fan` or `socket`, at floor position `x`, `y` in the room's half-metre units). `pin: null` means not wired yet: it switches in the app only. Outputs added this way have `added: true` and `added_by`, and only they can be removed. `update` changes only the fields it is given: any output can be renamed; only an added one can change `kind`, `pin` (to one of `free_pins` or `null`) and, when it is a placed `fixture`, its position, and its `room` (with a position in the new room) |
+| `appliance` | `req`, `op`: `add` with `appliance: { name, kind: "switch"\|"dimmer"\|"rgb", pin: <one of free_pins> \| null, pins?: [r, g, b] \| null, room, id? , fixture?: { type, x, y } }`; `remove` with `id`; `update` with `id` and `appliance: { name?, kind?, pin?, pins?, room?, fixture?: { x, y } }` | `ack` to the sender, `state` with `change` to everyone. Only on a node whose state has `"appliances"` in `features`. `id` names one of the room's drawn fittings that has no output yet; without it the node makes `added<n>` and the app draws `fixture` at floor position `x`, `y` (the room's half-metre units). Fixture types: lights `pendant` (ceiling light), `lamp` (floor lamp), `strip` (LED strip), `rgblamp` (RGB lamp); appliances `vacuum` (robot vacuum: it drives round the floor in the drawing while it's on), `fan`, `socket` (anything plugged in). An `rgblamp` is `kind: "rgb"` and only it is: it takes `pins`, three different free pins (red, green, blue; `pin` is the red one), or `null`, and starts at `level` 100, `color` `"#ff4fa3"`; its light in the drawing is its colour. `pin: null` means not wired yet: it switches in the app only. Outputs added this way have `added: true` and `added_by`, and only they can be removed. `update` changes only the fields it is given: any output can be renamed; only an added one can change `kind` (`switch` ↔ `dimmer`; an RGB lamp stays `rgb`), `pin` (to one of `free_pins` or `null`; `pins` for an RGB lamp) and, when it is a placed `fixture`, its position, and its `room` (with a position in the new room) |
 
 `req` is any string the app chooses (at most 15 characters on the voice-light board); the node echoes it.
 

@@ -14,3 +14,7 @@ firmware/home-node-s3/build/
 firmware/home-node-s3/managed_components/
 firmware/home-node-s3/sdkconfig
 firmware/home-node-s3/sdkconfig.old
+
+# Luganda voice tooling: local Python env and voice recordings (people's voices: keep them out of git)
+tools/luganda/.venv/
+tools/luganda/clips/

@@ -3,7 +3,7 @@
 // appliance can be talked to as soon as it's added. What it can't place it says so, and the app can
 // then ask the PC's language model (mock-esp, POST /api/command).
 //
-//   Intent.parse("dim the nook to 40 and turn off the fan", { outputs, rooms, roomId, now })
+//   Intent.parse("dim the nook to 40 and turn off the fan", { outputs, rooms, roomId, now, sensors })
 //   → { actions: [{ type: 'set', output: 'nook_light', on: true, level: 40 }, { type: 'set', output: 'fan', on: false }],
 //       lines: ['Nook LED strip on at 40%', 'Fan off'], reply: null, understood: true }
 //
@@ -17,15 +17,28 @@
     purple: '#8e5cff', violet: '#8e5cff', pink: '#ff5fa2', magenta: '#ff3fd0', white: '#ffffff', warm: '#ffb862', amber: '#ffb000' };
   const GENERIC = new Set(['light', 'lights', 'lamp', 'lamps', 'led', 'leds', 'strip', 'bulb', 'bulbs', 'lighting']);
   const STOP = new Set(['the', 'a', 'an', 'my', 'please', 'in', 'on', 'of', 'to', 'at', 'and', 'for', 'room', 'all']);
-  // extra names people use for things in this house (output ids from the node)
+  // extra names people use for things in this house (output ids from the node). The board's own voice phrases
+  // (`say` in firmware/home-node-s3/main/board.h) are here too, so a typed command does what the spoken one does.
+  // An alias made only of generic words ("lamp") counts for less than a name, and only outside other rooms.
   const ALIAS = {
-    stair_lights: ['stair lights', 'stairs lights', 'staircase lights', 'step lights', 'steps'],
-    nook_light: ['nook', 'reading nook', 'nook light'],
+    lamp: ['lamp', 'surround lighting', 'surround lights', 'surround light'],
+    stair_lights: ['stair lights', 'stair light', 'stairs lights', 'staircase lights', 'step lights', 'steps', 'stairs', 'staircase'],
+    nook_light: ['nook light', 'nook strip', 'nook led strip', 'nook led', 'nook leds', 'nook led light'],
+    nook_lamps: ['reading lights', 'reading light', 'reading lamps', 'reading lamp', 'nook lamps', 'nook lamp', 'wall lights', 'sconces'],
+    rgb: ['mood light', 'mood lamp', 'rgb light', 'rgb led'],
+    carport_light: ['carport lamp', 'carport light', 'carport lights', 'carport security lamp', 'carport floodlight', 'security lamp',
+      'cars', 'lamp over the cars', 'light over the cars', 'lights over the cars', 'car park light', 'carport'],
     garage_door: ['garage door', 'garage gate'],
+  };
+  // a part of a room with lights of its own: "the nook" is every light in it, "the nook light" only the strip
+  const ZONES = {
+    nook: { ids: /^nook_/, names: ['nook', 'reading nook', 'under the stairs', 'under the stair', 'under stairs', 'under stair', 'understairs',
+      'under the staircase', 'hangout', 'hang out', 'hangout zone', 'hang out zone', 'hangout area', 'hang out area', 'hangout spot', 'hang out spot',
+      'chill zone', 'chill out zone', 'chillout zone'] },
   };
   const ROOM_ALIAS = {
     living: ['living room', 'lounge', 'sitting room', 'living'], dining: ['dining room', 'dining'], kitchen: ['kitchen'],
-    garage: ['garage'], hall: ['hall', 'hallway', 'stairs', 'staircase', 'stairway', 'entrance'], landing: ['landing', 'upstairs hall'],
+    outside: ['outside', 'outdoors', 'garden', 'yard', 'driveway', 'drive', 'front of the house'], garage: ['garage'], hall: ['hall', 'hallway', 'stairs', 'staircase', 'stairway', 'entrance'], landing: ['landing', 'upstairs hall'],
     bed1: ['bedroom 1', 'first bedroom', 'main bedroom', 'master bedroom'], bed2: ['bedroom 2', 'second bedroom', 'attic', 'attic bedroom'],
     bed3: ['bedroom 3', 'third bedroom'], bath: ['bathroom', 'bath', 'toilet'],
   };
@@ -108,19 +121,37 @@
     // "bedroom" alone means the bedroom you're in, if you're in one
     return [...found];
   }
-  function namedIn(c, outputs) {
+  // the outputs a clause names, best match only; .best is how well (alias 3, every word of the name 2, a word of it 1)
+  function namedIn(c, outputs, roomId = null, zonePhrases = []) {
     const cw = words(c).map(sing), hits = [];
     for (const o of outputs) {
-      const alias = (ALIAS[o.id] || []).some((a) => hasPhrase(c, a));
+      let alias = 0;
+      for (const a of ALIAS[o.id] || []) {
+        if (!hasPhrase(c, a) || zonePhrases.some((z) => hasPhrase(z, a))) continue;   // "under the stairs" isn't "the stairs"
+        const weak = words(a).every((w) => GENERIC.has(w));          // "lamp": what a lamp in the room you're in is called too
+        if (weak && roomId && roomId !== o.room) continue;
+        alias = Math.max(alias, weak ? 1.5 : 3);
+      }
       const toks = words(o.name.toLowerCase().replace(/[^a-z0-9 ]/g, ' ')).map(sing).filter((t) => !STOP.has(t));
       const distinct = toks.filter((t) => !GENERIC.has(t) && !GENERIC.has(t + 's'));
       const all = toks.length && toks.every((t) => cw.some((w) => near(w, t)));
       const some = distinct.length && distinct.some((t) => cw.some((w) => near(w, t)));
-      if (alias || all || some) hits.push({ o, score: (alias ? 3 : 0) + (all ? 2 : 0) + (some ? 1 : 0) });
+      if (alias || all || some) hits.push({ o, score: alias + (all ? 2 : 0) + (some ? 1 : 0) });
     }
     const best = Math.max(0, ...hits.map((h) => h.score));
-    return hits.filter((h) => h.score === best).map((h) => h.o);
+    return Object.assign(hits.filter((h) => h.score === best).map((h) => h.o), { best });
   }
+  // the zone a clause is about ("under the stairs"): its outputs, and the phrases that named it; null when none
+  function zoneIn(c, outputs) {
+    for (const z of Object.values(ZONES)) {
+      const said = z.names.filter((n) => hasPhrase(c, n));
+      const outs = outputs.filter((o) => z.ids.test(o.id));
+      if (said.length && outs.length) return Object.assign(outs, { said });
+    }
+    return null;
+  }
+  // a room's main light: "the kitchen light" is kitchen_light, "the living room light" the ceiling light
+  const isMain = (o) => o.id === `${o.room}_light` || (o.id === 'light' && o.room === 'living');
 
   function resolve(c, ctx, memo) {
     const { outputs, rooms, roomId } = ctx;
@@ -128,7 +159,9 @@
     const pronoun = /\b(it|them|those|that|these)\b/.test(c);
     const everything = /\b(everything|all|every)\b/.test(c) && !/\ball the way\b/.test(c.replace(/\ball (the )?lights?\b/, ''));
     const lightsWord = /\b(lights?|lamps?|lighting|bulbs?)\b/.test(c);
-    let named = namedIn(c, outputs);
+    const zone = zoneIn(c, outputs);
+    let named = namedIn(c, outputs, roomId, zone?.said);
+    if (zone && named.best < 2) named = [];          // "the nook": all of it, not only the strip with "nook" in its name
     // a room's name inside an output's name ("Bathroom light") is the room, not a device, unless nothing else fits
     if (named.length && inRooms.length && named.every((o) => inRooms.includes(o.room)) && lightsWord) named = named.filter((o) => isLight(o));
     let pick = [];
@@ -141,9 +174,16 @@
         if (here.length) pick = here;
         else if (sameName) return { ask: `Which ${pick[0].name.toLowerCase()}? ${pick.map((o) => rooms[o.room] || o.room).join(' or ')}.` };
       }
+    } else if (zone) {
+      pick = zone.filter((o) => !RISKY(o) && (everything || isLight(o)));
     } else if (inRooms.length) {
       pick = outputs.filter((o) => inRooms.includes(o.room) && !RISKY(o));
       if (!everything) pick = pick.filter(isLight);
+      // one light ("the bedroom 2 light"): the room's main light, when it has one
+      if (!everything && /\blight\b/.test(c) && !/\b(lights|lamps?|lighting|both)\b/.test(c)) {
+        const main = pick.filter(isMain);
+        if (main.length) pick = main;
+      }
     } else if (pronoun && memo.last?.length) {
       pick = memo.last.map((id) => outputs.find((o) => o.id === id)).filter(Boolean);
     } else if (everything || lightsWord) {
@@ -153,6 +193,8 @@
       const kind = /\blamps?\b/.test(c) ? /lamp/ : /\b(strips?|leds?)\b/.test(c) ? /strip|led/ : null;
       if (kind) { const k = pick.filter((o) => kind.test(o.name.toLowerCase())); if (k.length) pick = k; }
       const single = /\b(the|a|that) (light|lamp|bulb|strip)\b/.test(c) && !everything && !/\b(lights|lamps|both)\b/.test(c);
+      const main = pick.filter(isMain);
+      if (single && pick.length > 1 && main.length === 1 && /\blight\b/.test(c)) pick = main;   // "the light" in the living room: its ceiling light
       if (single && pick.length > 1) {
         return { ask: pick.length <= 3 ? `Which one? ${pick.map((o) => `${o.name} (${rooms[o.room] || o.room})`).join(' or ')}.` : 'Which one? Say the room too, like "the kitchen light".' };
       }
@@ -164,6 +206,18 @@
   function answer(c, ctx) {
     const { outputs, rooms } = ctx;
     const where = (o) => (rooms[o.room] ? ` (${rooms[o.room]})` : '');
+    // the board's own questions ("Hey Nova, what is the temperature", "how bright is it"), answered the same way
+    if (/\b(temperature|how (hot|warm|cold))\b/.test(c)) {
+      const t = ctx.sensors?.ok !== false ? ctx.sensors?.temperature_c : null;
+      return Number.isFinite(t) ? `It’s ${Math.round(t * 10) / 10} °C${Number.isFinite(ctx.sensors.humidity_pct) ? `, ${Math.round(ctx.sensors.humidity_pct)}% humidity` : ''}.`
+        : 'The node has no temperature sensor.';
+    }
+    if (/\bhow (bright|dark|lit)\b|\blight level\b|\bhow much light\b/.test(c)) {
+      const lights = outputs.filter((o) => isLight(o) && !RISKY(o)), on = lights.filter((o) => o.on);
+      if (!lights.length) return 'There are no lights to measure.';
+      const pct = Math.round(on.reduce((sum, o) => sum + (o.kind === 'switch' ? 100 : o.level ?? 100), 0) / lights.length);
+      return `The house is lit to ${pct}%: ${on.length} of ${lights.length} lights on.`;
+    }
     if (/\b(what|which|anything|whats)\b.*\b(on|running)\b/.test(c) || /\bis anything on\b/.test(c)) {
       const on = outputs.filter((o) => o.on);
       return on.length ? `On: ${on.map((o) => `${o.name}${where(o)}${o.level != null && o.kind !== 'switch' ? ` ${o.level}%` : ''}`).join(', ')}.` : 'Everything is off.';
@@ -180,8 +234,15 @@
     const c0 = normalize(text);
     const out = { actions: [], lines: [], reply: null, understood: false, partial: false };
     if (!c0) return out;
-    if (/^(is|are|what|which|whats|anything|how many)\b/.test(c0) || /\?\s*$/.test(String(text))) {
+    if (/^(is|are|what|which|whats|anything|how)\b/.test(c0) || /\?\s*$/.test(String(text))) {
       out.reply = answer(c0, ctx); out.understood = !!out.reply; return out;
+    }
+    // the board's phrases for fun: they switch nothing there either, so here they only get an answer
+    if (/^(thank you|thanks|cheers)\b/.test(c0)) { out.reply = 'Anytime.'; out.understood = true; return out; }
+    if (/^good morning\b/.test(c0)) { out.reply = 'Good morning.'; out.understood = true; return out; }
+    if (/\b(party mode|(start|stop|end) the party|party time)\b/.test(c0)) {
+      out.reply = 'Party mode runs on the board: say “Hey Nova, start the party” (or “stop the party”), or hold its BOOT button for a second.';
+      out.understood = true; return out;
     }
     if (/\b(good ?night|going to (bed|sleep)|bed ?time|leaving|im (out|off|leaving)|goodbye)\b/.test(c0)) {
       const lights = ctx.outputs.filter((o) => o.on && !RISKY(o) && isLight(o));
@@ -197,7 +258,11 @@
     for (const raw of parts) {
       let c = raw, except = [];
       const ex = c.match(/\b(?:except|but not|apart from|other than|besides)\b(.*)$/);
-      if (ex) { c = c.slice(0, ex.index); except = namedIn(ex[1], ctx.outputs).concat(ctx.outputs.filter((o) => roomsIn(ex[1], ctx.rooms, ctx.roomId).includes(o.room))).map((o) => o.id); }
+      if (ex) {
+        c = c.slice(0, ex.index);
+        const exZone = zoneIn(ex[1], ctx.outputs), exNamed = namedIn(ex[1], ctx.outputs, ctx.roomId, exZone?.said);
+        except = (exZone && exNamed.best < 2 ? exZone : exNamed).concat(exZone ? [] : ctx.outputs.filter((o) => roomsIn(ex[1], ctx.rooms, ctx.roomId).includes(o.room))).map((o) => o.id);
+      }
       const verb = verbOf(c) || carry;
       const level = levelOf(c) ?? (verbOf(c) ? null : carryLevel);
       const color = colorOf(c) ?? (verbOf(c) ? null : carryColor);
@@ -208,6 +273,9 @@
       let pick = r.pick.filter((o) => !except.includes(o.id));
       if (verb?.rel && level == null && pick.length === 1 && pick[0].kind !== 'dimmer' && pick[0].kind !== 'rgb' && (verb.rel < 0 || pick[0].on)) {
         out.reply = `${pick[0].name} only switches on and off.`; out.understood = true; continue;
+      }
+      if (verb?.rel && level != null && pick.length > 1 && pick.some((o) => o.kind === 'dimmer' || o.kind === 'rgb')) {
+        pick = pick.filter((o) => o.kind === 'dimmer' || o.kind === 'rgb');   // "dim the nook to 40": the ones that dim
       }
       if (verb?.rel && level == null && pick.length > 1) {
         const dims = pick.filter((o) => (o.kind === 'dimmer' || o.kind === 'rgb') && (o.on || verb.rel > 0));

@@ -7,7 +7,8 @@
 // Time of day: every surface blends between a night and a day colour (Iso.paint); the sky shows in the
 // windows, and a room with a window in its left wall gets a patch of sunlight on the floor.
 //
-//   Scene.mount(el, { onToggle(id) })   once
+//   Scene.mount(el, { onToggle(id), onHold(id), canHold(id) })   once; onHold: a device was held (touch), right-clicked
+//                                       or had Delete pressed on it, and canHold(id) said it may be deleted
 //   Scene.show(roomId)                  draws that room (living room at first)
 //   Scene.update(outputs)               on every state change
 //   Scene.setDaylight(Daylight.at(t))   whenever the time moves on
@@ -26,7 +27,7 @@
   let lit = 0, light = { day: 0, golden: 0, sun: { strength: 0, tan: 1, drift: 0 } }, paintedDay = -1;
 
   // which room an output is in: its own, or the living room when it has none (or one this house doesn't have)
-  const roomOf = (o) => (ROOMS[o.room] && !ROOMS[o.room].passive ? o.room : 'living');
+  const roomOf = (o) => (o.room === 'outside' ? 'outside' : ROOMS[o.room] && !ROOMS[o.room].passive ? o.room : 'living');
 
   // the room fills the picture: walls full height, a little air around
   function viewBox(r) {
@@ -119,9 +120,20 @@
           <g class="hotspot" transform="translate(${n3(d.at[0])} ${n3(d.at[1])})"><circle r="0.42"/><circle class="dot" r="0.16"/></g>
         </g>`).join('');
       svg.querySelectorAll('.dev').forEach((g) => {
-        const fire = () => opts.onToggle && opts.onToggle(g.dataset.id);
-        g.addEventListener('click', fire);
-        g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fire(); } });
+        const id = g.dataset.id, canHold = () => !!(opts.onHold && opts.canHold?.(id));
+        let timer = 0, held = false;                     // held: the press became a hold, so its click doesn't switch
+        const hold = () => { clearTimeout(timer); if (!held) { held = true; opts.onHold(id); } };
+        g.addEventListener('click', () => { if (held) { held = false; return; } opts.onToggle && opts.onToggle(id); });
+        g.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); opts.onToggle && opts.onToggle(id); }
+          else if ((e.key === 'Delete' || e.key === 'Backspace') && canHold()) { e.preventDefault(); opts.onHold(id); }
+        });
+        g.addEventListener('contextmenu', (e) => { if (!canHold()) return; e.preventDefault(); hold(); });
+        g.addEventListener('pointerdown', (e) => {
+          held = false; clearTimeout(timer);
+          if (e.pointerType !== 'mouse' && canHold()) timer = setTimeout(hold, 550);
+        });
+        for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) g.addEventListener(ev, () => clearTimeout(timer));
       });
     }
     lit = 0;
@@ -137,7 +149,7 @@
       g.classList.toggle('is-light', !!def.light);
       const word = o.id === 'garage_door' ? (on ? 'open' : 'closed') : on ? 'on' : 'off';
       const next = o.id === 'garage_door' ? (on ? 'close' : 'open') : `switch ${on ? 'off' : 'on'}`;
-      g.setAttribute('aria-label', `${o.name}, ${word}. Press to ${next}.`);
+      g.setAttribute('aria-label', `${o.name}, ${word}. Press to ${next}.${opts.canHold?.(o.id) ? ' Delete removes it.' : ''}`);
       svg.querySelectorAll(`.wash[data-light="${o.id}"]`).forEach((w) => { w.style.opacity = String(strength); w.dataset.on = String(on); });
     }
     shade();
