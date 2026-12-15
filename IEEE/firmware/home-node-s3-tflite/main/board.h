@@ -62,7 +62,7 @@ struct OutputConfig {
 
 static const OutputConfig OUTPUTS_CONFIG[] = {
   { "light",         "Ceiling light",     KIND_SWITCH, PIN_RELAY, false, "living",  "living room light", false, 0 },
-  { "lamp",          "Surround lighting", KIND_DIMMER, 4,         false, "living",  "lamp",              false, 60 },
+  { "lamp",          "Colour-tone light", KIND_SWITCH, 4,         false, "living",  "lamp",              false, 0 },   // TONE_OUTPUT
   { "fan",           "Fan",               KIND_SWITCH, 5,         false, "living",  "fan",               false, 0 },
   { "dining_light",  "Pendant",           KIND_SWITCH, 6,         false, "dining",  "dining room light", false, 0 },
   { "kitchen_light", "Island lights",     KIND_SWITCH, 7,         false, "kitchen", "kitchen light",     false, 0 },
@@ -81,6 +81,15 @@ static const OutputConfig OUTPUTS_CONFIG[] = {
   // floodlight) when you drop an output above you haven't wired
   { "carport_light", "Carport security lamp", KIND_SWITCH, NOT_WIRED, false, "outside", "carport lamp", false, 0 },
 };
+// A mains light with three colour tones (a "3-CCT" bulb) on a relay. It has no wire for the colour: it steps to its
+// next tone each time its power goes off and back on within a few seconds (cool → warm → neutral → cool ...), and
+// off for longer it starts again at cool. The board keeps the tone picked in the app, works out which tone the bulb
+// is on, and flicks the relay off and on as often as it takes. Wall switch on (or the relay can't power it).
+#define TONE_OUTPUT     "lamp"           // the output's id; nullptr: none
+#define TONE_MEMORY_MS  6000             // the bulb remembers its tone while off this long; off longer: cool again
+#define TONE_OFF_MS     700              // one step: off this long (well under TONE_MEMORY_MS) ...
+#define TONE_SETTLE_MS  800              // ... then on at least this long before the next step (or it may miss one)
+
 static const size_t CONFIG_COUNT = sizeof(OUTPUTS_CONFIG) / sizeof(OUTPUTS_CONFIG[0]);
 static const size_t BUTTON_OUTPUT = 0;   // the BOOT button toggles the first output, the PCB's relay
 

@@ -87,6 +87,9 @@ are never sent to the node (no `set`, no `appliance`, not offered for automation
   The temperature sensor is in the living room.
 - `outputs[].kind` is `switch`, `dimmer` or `rgb`. An `rgb` output is an RGB LED: `level` is its brightness,
   `color` is `"#rrggbb"` (lower case), and `pins` are its red, green and blue pins (`pin` is the red one).
+- A light with colour tones (a 3-tone mains bulb, `TONE_OUTPUT` in board.h) has `"tone"` (`"warm"`, `"neutral"` or
+  `"cool"`) and `"tones": ["warm", "neutral", "cool"]`. It's a `switch`: the board changes its tone by switching its
+  power off and on.
   The app gives it a colour picker, and while it's on, the app's background takes its colour (times its
   brightness), so every phone shows the colour the board shows.
 - `outputs[].by` says who changed the output last: `boot`, `app`, `voice`, `button`, `automation` or
@@ -121,12 +124,13 @@ are never sent to the node (no `set`, no `appliance`, not offered for automation
 | --- | --- | --- | --- |
 | GET | `/api/state` | | the state object |
 | GET | `/api/history` | | `{"interval_s":30,"samples":[[24.1,57.9], …]}` oldest first, up to 120 (one hour); empty without a sensor |
-| POST | `/api/outputs/<id>` | `{"on":true}`, `{"level":40}`, `{"color":"#ff3366"}`, or several | `{"ok":true,"output":{…}}`, or `400 {"ok":false,"error":"…"}` |
+| POST | `/api/outputs/<id>` | `{"on":true}`, `{"level":40}`, `{"color":"#ff3366"}`, `{"tone":"warm"}`, or several | `{"ok":true,"output":{…}}`, or `400 {"ok":false,"error":"…"}` |
 
 Rules for a command: `level` is only for dimmers and RGB LEDs and must be 0–100; a `level` without `on` switches the
 dimmer on when it is above 0 and off at 0; `on` on a dimmer keeps its last level, or goes to 100 if
 that was 0 (so a dimmer slid to 0 and switched on lights up). `color` is only for RGB LEDs and must be
-`"#rrggbb"`; a `color` without `on` or `level` switches the LED on.
+`"#rrggbb"`; a `color` without `on` or `level` switches the LED on. `tone` is only for a light with `tones`; without
+`on` it switches the light on in that tone.
 
 CORS is open (`Access-Control-Allow-Origin: *`) so an app opened from another address can call the node.
 
@@ -165,7 +169,7 @@ app logs it as a change from another phone. A voice command arrives as a `voice`
 
 | `type` | Fields | Answer |
 | --- | --- | --- |
-| `set` | `req`, `output`, and any of `on`, `level`, `color` | `ack` to the sender, `state` with `change` to everyone |
+| `set` | `req`, `output`, and any of `on`, `level`, `color`, `tone` | `ack` to the sender, `state` with `change` to everyone |
 | `ping` | `req`, `t` (any number; the app sends `performance.now()`) | `pong` with the same `t` |
 | `get` | | `state` |
 | `identify` | `name` (may be empty, ≤ 24 characters), `device` (e.g. `"iPhone"`), `key` (a random id this browser keeps), `time` (ms since 1970), `tz_min` (minutes east of UTC) | `people` to everyone. The app sends it on every connect and when the name changes. A node without a clock sets it from `time` and `tz_min` |

@@ -51,6 +51,8 @@ static const char* const BY_NAME[] = {"boot", "app", "voice", "button", "automat
 struct Output {
   bool used, added, activeLow;
   bool mood;                   // the board's RGB LED (board.h's "rgb"): signals.h shows it
+  bool tones;                  // TONE_OUTPUT: a 3-tone bulb, stepped by switching it off and on (toneLoop)
+  uint8_t tone;                // its tone, as the bulb steps through them: TONE_COOL, TONE_WARM, TONE_NEUTRAL
   OutputKind kind;
   int16_t pin;                 // -1: not wired yet (an added appliance); an RGB light: its red pin
   int16_t pins[3];             // an RGB light: red, green, blue (-1: not wired yet)
@@ -114,8 +116,18 @@ static void queueEvent(EventKind kind, uint8_t by = 0, int16_t output = -1, bool
 }
 
 // ------------------------------------------------------------------ outputs → pins
+// ------------------------------------------------------------------ the 3-tone bulb (TONE_OUTPUT)
+// Its tones in the order the bulb steps through them, each time its power goes off and on quickly.
+enum Tone : uint8_t { TONE_COOL, TONE_WARM, TONE_NEUTRAL, TONE_COUNT };
+static const char* const TONE_NAME[TONE_COUNT] = {"cool", "warm", "neutral"};
+static int toneFromName(const char* s) {
+  for (int t = 0; t < TONE_COUNT; t++) if (s && !strcmp(s, TONE_NAME[t])) return t;
+  return -1;
+}
+
 static void writePin(const Output& o) {   // call with outMux held, or before the tasks start
   if (o.mood || o.pin < 0) return;           // signals.h shows the board's RGB LED; not wired yet
+  if (o.tones) return;                       // toneLoop() switches it (on, and the steps between tones)
   uint32_t maxDuty = (1u << PWM_BITS) - 1;
   if (o.kind == KIND_SWITCH) {
     digitalWrite(o.pin, (o.on != o.activeLow) ? HIGH : LOW);
@@ -212,7 +224,18 @@ static const char* applyCommand(int i, JsonVariantConst cmd, const char* req) {
   bool hasOn = cmd["on"].is<bool>();
   bool hasLevel = !cmd["level"].isNull();
   bool hasColor = !cmd["color"].isNull();
-  if (!hasOn && !hasLevel && !hasColor) return "send \"on\", \"level\" or \"color\"";
+  bool hasTone = !cmd["tone"].isNull();
+  if (!hasOn && !hasLevel && !hasColor && !hasTone) return "send \"on\", \"level\", \"color\" or \"tone\"";
+  if (hasTone) {                         // warm, neutral or cool: it switches on in that tone (unless "on": false)
+    if (!o.tones) return "this light has no tones";
+    int t = toneFromName(cmd["tone"].as<const char*>());
+    if (t < 0) return "tone must be \"warm\", \"neutral\" or \"cool\"";
+    portENTER_CRITICAL(&outMux);
+    outputs[i].tone = t;
+    portEXIT_CRITICAL(&outMux);
+    saveDue = true;
+    if (!hasOn && !hasLevel && !hasColor) { setOutput(i, 1, -1, -1, BY_APP, req); return nullptr; }
+  }
   int level = -1;
   int32_t color = -1;
   if (hasLevel) {
@@ -248,6 +271,9 @@ static const int CMD_ALL_ON = 2 * MAX_OUTPUTS, CMD_ALL_OFF = CMD_ALL_ON + 1;
 static const int CMD_PARTY_ON = CMD_ALL_ON + 2, CMD_PARTY_OFF = CMD_ALL_ON + 3, CMD_GOOD_NIGHT = CMD_ALL_ON + 4;
 static const int CMD_GOOD_MORNING = CMD_ALL_ON + 5, CMD_THANKS = CMD_ALL_ON + 6;
 static const int CMD_TEMPERATURE = CMD_ALL_ON + 7, CMD_BRIGHTNESS = CMD_ALL_ON + 8, CMD_CONNECT = CMD_ALL_ON + 9;
+// the 3-tone light (TONE_OUTPUT): a tone, or the next one
+static const int CMD_TONE_COOL = CMD_ALL_ON + 10, CMD_TONE_WARM = CMD_ALL_ON + 11, CMD_TONE_NEUTRAL = CMD_ALL_ON + 12;
+static const int CMD_TONE_NEXT = CMD_ALL_ON + 13;
 static const int MAX_CMDS = 2 * MAX_OUTPUTS + 28 + 64;   // + room for extra Luganda spellings (luganda.h)
 static VoiceCmd cmdBuf[2][MAX_CMDS];    // two lists: the app shows the live one while the other is rebuilt
 static int cmdCount[2] = {0, 0};
@@ -327,6 +353,14 @@ static int buildCommands(VoiceCmd* list) {   // with the house lock held
   add(CMD_CONNECT, "connect to the internet");      // joins the Wi-Fi if it isn't on it, then shows its address
   add(CMD_CONNECT, "what is your address");
   add(CMD_CONNECT, "show your address");
+  // the 3-tone light, by the name it's switched with: "make the lamp warm", "change the lamp color"
+  for (size_t i = 0; i < CONFIG_COUNT; i++) {
+    if (!outputs[i].tones || !outputs[i].say[0]) continue;
+    snprintf(text, sizeof text, "make the %s warm", outputs[i].say);     add(CMD_TONE_WARM, text);
+    snprintf(text, sizeof text, "make the %s neutral", outputs[i].say);  add(CMD_TONE_NEUTRAL, text);
+    snprintf(text, sizeof text, "make the %s cool", outputs[i].say);     add(CMD_TONE_COOL, text);
+    snprintf(text, sizeof text, "change the %s color", outputs[i].say);  add(CMD_TONE_NEXT, text);
+  }
   addOutputs(CONFIG_COUNT, MAX_OUTPUTS);   // then the appliances added from the app
 #endif
   return n;
@@ -350,6 +384,7 @@ static const char* commandDoes(int id) {
   if (id == CMD_ALL_ON) return "on";
   if (id == CMD_ALL_OFF || id == CMD_GOOD_NIGHT) return "off";
   if (id == CMD_TEMPERATURE || id == CMD_BRIGHTNESS || id == CMD_CONNECT) return "ask";
+  if (id >= CMD_TONE_COOL && id <= CMD_TONE_NEXT) return "on";   // the 3-tone light: on, in that tone
   if (id >= CMD_ALL_ON) return "fun";               // party on and off, good morning, thank you
   return id % 2 == 0 ? "on" : "off";
 }
@@ -365,6 +400,15 @@ static void runCommand(int id) {
       if (outputs[i].used && isLight(outputs[i])) setOutput(i, id == CMD_ALL_ON, -1, -1, BY_VOICE);   // lights, not the fan
   } else if (id >= 0 && id < CMD_ALL_ON) {
     setOutput(id / 2, id % 2 == 0, -1, -1, BY_VOICE);
+  } else if (id >= CMD_TONE_COOL && id <= CMD_TONE_NEXT) {   // the 3-tone light: that tone (or the next), and on
+    for (size_t i = 0; i < CONFIG_COUNT; i++) {
+      if (!outputs[i].tones) continue;
+      portENTER_CRITICAL(&outMux);
+      outputs[i].tone = id == CMD_TONE_NEXT ? (outputs[i].tone + 1) % TONE_COUNT : id - CMD_TONE_COOL;
+      portEXIT_CRITICAL(&outMux);
+      saveDue = true;
+      setOutput(i, 1, -1, -1, BY_VOICE);
+    }
   }
 }
 
@@ -649,6 +693,7 @@ static void saveOutputs() {   // with the house lock held
     if (o.fixture[0]) { j["f"] = o.fixture; j["x"] = o.fx; j["y"] = o.fy; }
   }
   doc["seq"] = applianceSeq;
+  for (size_t i = 0; i < CONFIG_COUNT; i++) if (outputs[i].tones) doc["tone"] = TONE_NAME[outputs[i].tone];
   String s;
   serializeJson(doc, s);
   saved.putString("house", s);
@@ -664,6 +709,8 @@ static void loadOutputs() {   // in setup(), after board.h's outputs are in plac
     const char* name = kv.value().as<const char*>();
     if (i >= 0 && i < (int)CONFIG_COUNT && name && *name) strlcpy(outputs[i].name, name, sizeof outputs[i].name);
   }
+  int tone = toneFromName(doc["tone"] | "");     // the tone picked for the 3-tone light
+  for (size_t i = 0; i < CONFIG_COUNT; i++) if (outputs[i].tones && tone >= 0) outputs[i].tone = tone;
   size_t slot = CONFIG_COUNT;
   for (JsonObjectConst j : doc["added"].as<JsonArrayConst>()) {
     if (slot >= MAX_OUTPUTS) break;
@@ -715,6 +762,11 @@ static void writeOutput(JsonObject j, int i) {   // with the house lock held
   j["on"] = o.on;
   if (o.kind != KIND_SWITCH) j["level"] = o.level;
   if (o.kind == KIND_RGB) { char hex[8]; colorHex(o.color, hex); j["color"] = hex; }
+  if (o.tones) {                         // the app shows a warm ... cool bar for it
+    j["tone"] = TONE_NAME[o.tone];
+    JsonArray t = j["tones"].to<JsonArray>();
+    t.add("warm"); t.add("neutral"); t.add("cool");
+  }
   j["by"] = BY_NAME[o.by];
   j["changed_ago_s"] = agoS(o.changedAt);
   if (o.added) { j["added"] = true; j["added_by"] = o.addedBy; }
@@ -1017,6 +1069,56 @@ static int lightingLevel() {
   return n ? (sum + n / 2) / n : 0;
 }
 
+// Drives the 3-tone bulb's relay. The bulb itself only knows "power on": on after less than TONE_MEMORY_MS off it
+// goes to its next tone, after longer it's cool. So this keeps the tone the bulb must be on (bulb), and steps it
+// (off TONE_OFF_MS, on again) until it's the tone that was picked. Off for longer than TONE_MEMORY_MS, the board
+// forgets where the bulb was: it'll be cool when it comes on.
+static void toneLoop() {
+  static int idx = -2;
+  static bool powered = false, stepping = false, everOn = false;
+  static uint8_t bulb = TONE_COOL;
+  static uint32_t offAt = 0, until = 0;
+  if (idx == -2) {
+    idx = -1;
+    for (size_t i = 0; i < CONFIG_COUNT; i++) if (outputs[i].tones && outputs[i].pin >= 0) idx = i;
+  }
+  if (idx < 0) return;
+  Output& o = outputs[idx];
+  portENTER_CRITICAL(&outMux);
+  bool want = o.used && o.on;
+  uint8_t tone = o.tone;
+  int pin = o.pin;
+  bool activeLow = o.activeLow;
+  portEXIT_CRITICAL(&outMux);
+  uint32_t now = millis();
+  auto relay = [&](bool on) { digitalWrite(pin, on != activeLow ? HIGH : LOW); };
+  auto powerOn = [&]() {                 // what the bulb does when its power comes back
+    bool remembers = everOn && now - offAt < TONE_MEMORY_MS;
+    bulb = remembers ? (bulb + 1) % TONE_COUNT : TONE_COOL;
+    relay(true); powered = true; everOn = true; until = now + TONE_SETTLE_MS;
+  };
+  if (stepping) {                        // off for a step: on again once it has been off long enough
+    if ((int32_t)(now - until) < 0) return;
+    stepping = false;
+    if (!want) { offAt = now - TONE_OFF_MS; return; }   // switched off meanwhile: stays off
+    powerOn();
+    Serial.printf("[%s] tone: %s\n", o.id, TONE_NAME[bulb]);
+    return;
+  }
+  if (!want) {
+    if (powered) { relay(false); powered = false; offAt = now; }
+    return;
+  }
+  if (!powered) {
+    powerOn();
+    Serial.printf("[%s] on: %s%s\n", o.id, TONE_NAME[bulb], bulb == tone ? "" : ", stepping to the picked tone");
+    return;
+  }
+  if (bulb != tone && (int32_t)(now - until) >= 0) {   // one step towards the picked tone
+    relay(false); stepping = true; offAt = now; until = now + TONE_OFF_MS;
+  }
+}
+
 static void drainEvents() {
   Event ev;
   while (xQueueReceive(events, &ev, 0) == pdTRUE) {
@@ -1135,6 +1237,7 @@ void setup() {
     o.kind = c.kind; o.pin = c.pin; o.activeLow = c.activeLow;
     o.on = c.on; o.level = c.level; o.color = RGB_START_COLOR;
     o.mood = c.kind == KIND_RGB;                     // the board's RGB LED: its pins are RGB_PIN_R/G/B
+    o.tones = TONE_OUTPUT && !strcmp(c.id, TONE_OUTPUT) && c.kind == KIND_SWITCH;
     for (int k = 0; k < 3; k++) o.pins[k] = o.mood ? RGB_PINS[k] : -1;
     attachPins(o);
     writePin(o);
@@ -1203,6 +1306,7 @@ void loop() {
     matrix::setAnyOn(anyOn);
     if (saveDue) { saveDue = false; saveOutputs(); }
   }
+  toneLoop();
   matrix::setVoice(voice::hearing, voice::deadline);
   matrix::loop();
   signals::loop();

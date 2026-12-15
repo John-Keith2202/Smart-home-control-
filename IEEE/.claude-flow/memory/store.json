@@ -341,6 +341,96 @@
       "lastAccessed": "2026-12-15T15:47:51.540Z",
       "accessCount": 0,
       "expiresAt": "2027-01-14T15:47:51.540Z"
+    },
+    "cmd-1797351866712": {
+      "key": "cmd-1797351866712",
+      "value": "{\"command\":\"sed -n 60,90p board.h; sed -n 55,80p main.cpp\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T16:24:26.712Z",
+      "lastAccessed": "2026-12-15T16:24:26.712Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T16:24:26.712Z"
+    },
+    "cmd-1797351917143": {
+      "key": "cmd-1797351917143",
+      "value": "{\"command\":\"sed -n 1120,1150p main.cpp\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T16:25:17.143Z",
+      "lastAccessed": "2026-12-15T16:25:17.143Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T16:25:17.143Z"
+    },
+    "cmd-1797351989993": {
+      "key": "cmd-1797351989993",
+      "value": "{\"command\":\"S=/tmp/claude-1000/s/741006306036/scratchpad; grep -E \\\"^Epoch\\\" $S/train_v2.log | tail -1; grep -E \\\"val_accuracy\\\" $S/train_v2.log | tail -1 | sed 's/.*- accuracy/accuracy/'\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T16:26:29.993Z",
+      "lastAccessed": "2026-12-15T16:26:29.993Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T16:26:29.993Z"
+    },
+    "cmd-1797351999591": {
+      "key": "cmd-1797351999591",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE/app && grep -n \\\"const rowKind\\\\|function rowKind\\\\|function paintLevel\\\\|function setOutput\\\\|async function setOutput\\\" js/app.js; sed -n \\\"$(grep -n '    for (const o of outs) {' js/app.js | head -1 | cut -d: -f1),+30p\\\" js/app.js\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T16:26:39.591Z",
+      "lastAccessed": "2026-12-15T16:26:39.591Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T16:26:39.591Z"
+    },
+    "cmd-1797352060942": {
+      "key": "cmd-1797352060942",
+      "value": "{\"command\":\"sed -n 244,372p main.cpp; grep -n \\\"MAX_COMMANDS\\\\|VoiceCmd list\\\\[\\\\|VoiceCmd cmds\\\" main.cpp voice.h board.h | head\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T16:27:40.942Z",
+      "lastAccessed": "2026-12-15T16:27:40.942Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T16:27:40.942Z"
+    },
+    "cmd-1797352130707": {
+      "key": "cmd-1797352130707",
+      "value": "{\"command\":\"which chromium google-chrome google-chrome-stable firefox 2>/dev/null; ls ~/.cache/ms-playwright 2>/dev/null | head; grep -n \\\"PROFILE\\\\b\\\\|PROFILE=\\\" mock-esp/server.mjs | head -8; grep -n \\\"\\\\\\\"lamp\\\\\\\"\\\\|id: 'lamp'\\\" mock-esp/server.mjs | head\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T16:28:50.707Z",
+      "lastAccessed": "2026-12-15T16:28:50.707Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T16:28:50.707Z"
+    },
+    "cmd-1797352157830": {
+      "key": "cmd-1797352157830",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE/firmware/home-node-s3-tflite/main && grep -n \\\"applyCommand(\\\" main.cpp | head\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T16:29:17.830Z",
+      "lastAccessed": "2026-12-15T16:29:17.830Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T16:29:17.830Z"
+    },
+    "cmd-1797352257478": {
+      "key": "cmd-1797352257478",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE/firmware/home-node-s3 && . ~/esp/esp-idf-v5.5/export.sh >/dev/null 2>&1 && idf.py -B build-english build 2>&1 | grep -E \\\"error|binary size|overflow|FAILED\\\" | head\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T16:30:57.478Z",
+      "lastAccessed": "2026-12-15T16:30:57.478Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T16:30:57.478Z"
+    },
+    "cmd-1797353521001": {
+      "key": "cmd-1797353521001",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE/firmware/home-node-s3 && . ~/esp/esp-idf-v5.5/export.sh >/dev/null 2>&1 && idf.py -B build-english build 2>&1 | grep -E \\\"error|binary size|FAILED\\\" | head\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T16:52:01.001Z",
+      "lastAccessed": "2026-12-15T16:52:01.001Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T16:52:01.001Z"
+    },
+    "cmd-1797355219279": {
+      "key": "cmd-1797355219279",
+      "value": "{\"command\":\"sed -n 206,216p app.js; grep -n \\\"function renderEverything\\\\|function renderState\\\\|function render()\\\" -A4 app.js | head -12\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T17:20:19.279Z",
+      "lastAccessed": "2026-12-15T17:20:19.279Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T17:20:19.279Z"
     }
   },
   "version": "3.0.0"

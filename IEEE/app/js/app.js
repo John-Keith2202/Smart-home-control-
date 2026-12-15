@@ -342,6 +342,7 @@
     Object.assign(out, patch, { by: 'app', changedAt: new Date() });   // show it at once
     if (patch.level !== undefined && patch.on === undefined) out.on = patch.level > 0;
     if (patch.color !== undefined && patch.on === undefined && patch.level === undefined) out.on = true;   // picking a colour lights it
+    if (patch.tone !== undefined && patch.on === undefined) out.on = true;                                    // and so does a tone
     app.rowError.delete(id);
     if (out.local) {                                   // kept on this phone: it switches here, in the app only
       if (out.kind !== 'switch' && out.on && !out.level) out.level = 100;
@@ -387,6 +388,7 @@
   function describe(out, patch) {
     if (!out) return 'Output changed';
     if (patch.color !== undefined) return `${out.name} set to ${patch.color.toUpperCase()}`;
+    if (patch.tone !== undefined) return `${out.name} set to ${TONE_WORD[patch.tone] || patch.tone}`;
     if (patch.level !== undefined) return `${out.name} set to ${patch.level} %`;
     return `${out.name} switched ${out.on ? 'on' : 'off'}`;
   }
@@ -579,8 +581,14 @@
     renderUsers();
     renderHow();
     renderAppliances();
+    hintCommand();
   }
-  function renderOutputs() { renderControls(); renderScene(); renderReadout(); renderLed(); renderAppliances(); }   // renderControls also does the room view's list
+  function renderOutputs() { renderControls(); renderScene(); renderReadout(); renderLed(); renderAppliances(); hintCommand(); }   // renderControls also does the room view's list
+  // the command box's example: a colour tone, when there's a light with tones ("Make the lamp warm")
+  function hintCommand() {
+    const t = S()?.outputs.find((o) => o.tones), box = bind('cmdText');
+    box.placeholder = t ? `Make the ${/^[a-z ]+$/i.test(t.name) && !/tone/i.test(t.name) ? t.name.toLowerCase() : 'lamp'} warm` : 'Dim the nook to 40';
+  }
 
   // how an output got to where it is: "On by voice, 18:52"
   function provenance(o) {
@@ -960,7 +968,7 @@
   // inRoom: the room view's row, where appliances added from the app can be removed and new ones added
   function fillDevices(list, outs, groups, { room = false } = {}) {
     const adding = room && canAdd();
-    const key = outs.map((o) => `${o.id}:${o.kind}:${o.added ? 1 : 0}`).join('|') + '#' + groups.map((g) => g[0]).join('|') + (adding ? '+' : '');
+    const key = outs.map((o) => `${o.id}:${o.kind}:${o.added ? 1 : 0}:${o.tones ? 1 : 0}`).join('|') + '#' + groups.map((g) => g[0]).join('|') + (adding ? '+' : '');
     if (built.get(list) !== key) {
       built.set(list, key);
       const head = new Map(groups.map(([name, first]) => [first, name]));
@@ -982,6 +990,7 @@
             </div>
             <output class="num"></output>
           </div>` : ''}
+          ${o.tones ? toneBar(o) : ''}
         </li>`).join('') + (adding ? `<li class="add-tile"><button class="add-btn" type="button" data-add>${icon('plus')}<span>Add a device</span></button></li>` : '');
       list.querySelectorAll('.device').forEach((row) => {
         const id = row.dataset.id;
@@ -996,6 +1005,8 @@
           });
           r.addEventListener('change', () => setOutput(id, { level: Number(r.value) }));
         }
+        const tb = row.querySelector('.tone');
+        if (tb) wireTone(tb, id);
         const c = row.querySelector('.swatch input');
         if (c) {
           let last = 0;
@@ -1019,14 +1030,73 @@
       if (r && document.activeElement !== r) { r.value = o.level ?? 0; paintLevel(row, o.level ?? 0); }
       const c = row.querySelector('.swatch input');
       if (c && o.color && document.activeElement !== c) { c.value = o.color; row.style.setProperty('--led', o.color); }
+      const tb = row.querySelector('.tone');
+      if (tb && !tb.classList.contains('dragging')) paintTone(tb, o.tone);
+      if (o.tones) row.dataset.tone = o.tone || 'cool';
       const sub = row.querySelector('.dev-sub');
       const err = app.rowError.get(o.id);
       sub.classList.toggle('err', !!err);
       const hw = o.local ? 'On this phone: switches in the app only' : o.pin == null ? 'Not wired yet: switches in the app only'
-        : o.kind === 'rgb' ? `RGB, GPIO ${portsOf(o).map(portNo).join(' / ')}` : `${o.kind === 'dimmer' ? 'Dimmer' : 'Relay'}, ${portWord(o.pin)}`;
+        : o.kind === 'rgb' ? `RGB, GPIO ${portsOf(o).map(portNo).join(' / ')}` : o.tones ? `3 tones, relay, ${portWord(o.pin)}` : `${o.kind === 'dimmer' ? 'Dimmer' : 'Relay'}, ${portWord(o.pin)}`;
       sub.textContent = err || (isPending(o.id) ? 'Sending…' : o.added && o.by === 'app' && !o.on && Date.now() - (o.changedAt || 0) < 60000 ? `Added by ${o.added_by || 'someone'} · ${hw}` : o.by && o.by !== 'boot' ? `${provenance(o)}` : hw);
     }
   }
+  // ---- the 3-tone light: one bar from warm to cool; the glow slides along it and settles on a tone
+  const TONES = ['warm', 'neutral', 'cool'];
+  const TONE_WORD = { warm: 'warm white', neutral: 'neutral white', cool: 'cool white' };
+  function toneBar(o) {
+    return `<div class="tone" role="radiogroup" aria-label="${esc(o.name)} colour">
+        <span class="tone-glow" aria-hidden="true"></span>
+        ${TONES.map((t) => `<button type="button" role="radio" data-tone="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}
+      </div>`;
+  }
+  function paintTone(bar, tone, at) {             // at: 0-2 while dragging (in between too); else the tone's place
+    const i = at ?? Math.max(0, TONES.indexOf(tone || 'cool'));
+    bar.style.setProperty('--at', String(i));
+    bar.querySelectorAll('[role="radio"]').forEach((b, k) => {
+      const on = k === Math.round(i);
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+  }
+  function wireTone(bar, id) {
+    const pick = (t) => { const o = S()?.outputs.find((x) => x.id === id); if (o && (o.tone !== t || !o.on)) setOutput(id, { tone: t }); };
+    const atX = (x) => { const r = bar.getBoundingClientRect(); return Math.min(2, Math.max(0, ((x - r.left) / r.width) * 3 - 0.5)); };
+    let drag = null;
+    bar.addEventListener('pointerdown', (e) => {
+      drag = { id: e.pointerId, x: e.clientX, moved: false };
+      bar.setPointerCapture(e.pointerId);
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (!drag.moved && Math.abs(e.clientX - drag.x) < 4) return;
+      drag.moved = true; bar.classList.add('dragging');
+      paintTone(bar, null, atX(e.clientX));        // follows the finger, between tones too
+      const row = bar.closest('[data-tone]'); if (row) row.dataset.tone = TONES[Math.round(atX(e.clientX))];   // and takes the nearest tone's colour
+    });
+    const end = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const t = TONES[Math.round(atX(e.clientX))];
+      drag = null; bar.classList.remove('dragging');
+      paintTone(bar, t);                            // settles on the nearest tone
+      pick(t);
+    };
+    bar.addEventListener('pointerup', end);
+    bar.addEventListener('pointercancel', (e) => { drag = null; bar.classList.remove('dragging'); const o = S()?.outputs.find((x) => x.id === id); paintTone(bar, o?.tone); });
+    bar.addEventListener('click', (e) => {        // Enter or Space on a tone (a tap is handled by pointerup)
+      const b = e.target.closest('[data-tone]');
+      if (b && e.detail === 0) { paintTone(bar, b.dataset.tone); pick(b.dataset.tone); }
+    });
+    bar.addEventListener('keydown', (e) => {      // arrows move between the tones
+      const o = S()?.outputs.find((x) => x.id === id), i = Math.max(0, TONES.indexOf(o?.tone || 'cool'));
+      const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      const t = TONES[Math.min(2, Math.max(0, i + d))];
+      paintTone(bar, t); pick(t); bar.querySelector(`[data-tone="${t}"]`).focus();
+    });
+  }
+
   function paintLevel(row, level) {
     const all = row.querySelectorAll('.level .dots i'), lit = Math.round((level / 100) * all.length);
     all.forEach((d, i) => d.classList.toggle('on', i < lit));

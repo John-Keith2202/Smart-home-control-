@@ -7,7 +7,7 @@
 //   → { actions: [{ type: 'set', output: 'nook_light', on: true, level: 40 }, { type: 'set', output: 'fan', on: false }],
 //       lines: ['Nook LED strip on at 40%', 'Fan off'], reply: null, understood: true }
 //
-// Actions are the node's own messages: { type: 'set', output, on?, level?, color? } and
+// Actions are the node's own messages: { type: 'set', output, on?, level?, color?, tone? } and
 // { type: 'automation', automation: { name, when: { at: 'HH:MM' }, then: { output, on } } }.
 (() => {
   const NUM = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
@@ -95,6 +95,21 @@
     for (const [name, hex] of Object.entries(COLORS)) if (hasPhrase(c, name) && !(name === 'warm' && !/\bwarm (white|light|colou?r)\b/.test(c))) return hex;
     return null;
   }
+  // a light with colour tones (the 3-tone bulb): warm, neutral or cool white, warmer/cooler, or the next one
+  const TONE_ORDER = ['warm', 'neutral', 'cool'];                 // warm → cool, for "warmer" and "cooler"
+  const BULB_NEXT = { cool: 'warm', warm: 'neutral', neutral: 'cool' };   // the order the bulb steps through them
+  function toneOf(c) {
+    if (/\b(warmer|less (cool|cold|white|blue))\b/.test(c)) return { rel: -1 };
+    if (/\b(cooler|colder|whiter|bluer|less warm|less yellow)\b/.test(c)) return { rel: +1 };
+    if (/\b(neutral|natural|in ?between|middle|medium|normal) ?(white|light|colou?r|tone)?\b/.test(c)) return { tone: 'neutral' };
+    if (/\b(warm|yellow(ish)?|cosy|cozy|soft white|candle ?light|evening)\b/.test(c)) return { tone: 'warm' };
+    if (/\b(cool|cold|daylight|day light|bright white|blue(ish)?|white)\b/.test(c)) return { tone: 'cool' };
+    if (/\b(change|switch|next|cycle|another|different|other)\b.*\b(colou?r|tone|shade|texture)\b|\b(colou?r|tone)\b.*\b(change|next)\b/.test(c)) return { next: true };
+    return null;
+  }
+  const toneFor = (o, t) => (t.tone ? t.tone : t.next ? BULB_NEXT[o.tone || 'cool']
+    : TONE_ORDER[Math.min(2, Math.max(0, TONE_ORDER.indexOf(o.tone || 'cool') + t.rel))]);
+
   // "at 10 pm", "at 22:30", "at noon", "in 20 minutes" → "HH:MM"
   function timeOf(c, now) {
     const pad = (n) => String(n).padStart(2, '0');
@@ -253,7 +268,8 @@
 
     // split into clauses; a clause with no verb carries on the one before ("turn on the fan and the lamp")
     const parts = c0.split(/\s*(?:,|;|\band then\b|\bthen\b|\balso\b|\band\b)\s*/).filter(Boolean);
-    let carry = null, carryLevel = null, carryColor = null;
+    let carry = null, carryLevel = null, carryColor = null, carryTone = null;
+    const toneLights = ctx.outputs.filter((o) => o.tones);
     const seen = new Map();
     for (const raw of parts) {
       let c = raw, except = [];
@@ -266,11 +282,16 @@
       const verb = verbOf(c) || carry;
       const level = levelOf(c) ?? (verbOf(c) ? null : carryLevel);
       const color = colorOf(c) ?? (verbOf(c) ? null : carryColor);
+      const tone = toneLights.length ? toneOf(c) ?? (verbOf(c) ? null : carryTone) : null;
       const at = timeOf(c, now);
       const r = resolve(c, ctx, memo);
-      if (verb) { carry = verb; carryLevel = level; carryColor = color; }
-      if (r.ask) { out.reply = r.ask; out.partial = true; continue; }
-      let pick = r.pick.filter((o) => !except.includes(o.id));
+      if (verb) { carry = verb; carryLevel = level; carryColor = color; carryTone = tone; }
+      if (r.ask && !tone) { out.reply = r.ask; out.partial = true; continue; }
+      let pick = (r.ask ? [] : r.pick).filter((o) => !except.includes(o.id));
+      if (tone && !(verb && verb.on === false)) {   // a tone: the light(s) that have tones, named or not
+        const named = pick.filter((o) => o.tones);
+        if (named.length || !pick.some((o) => o.kind === 'rgb')) pick = named.length ? named : toneLights;
+      }
       if (verb?.rel && level == null && pick.length === 1 && pick[0].kind !== 'dimmer' && pick[0].kind !== 'rgb' && (verb.rel < 0 || pick[0].on)) {
         out.reply = `${pick[0].name} only switches on and off.`; out.understood = true; continue;
       }
@@ -283,8 +304,8 @@
         if (!pick.length) { out.reply = verb.rel < 0 ? 'Nothing that’s on there can be dimmed.' : 'Those are already as bright as they go.'; out.understood = true; continue; }
       }
       if (at === 'once') { out.reply = 'The node can’t do one-off timers yet, only a time every day. Say “turn it on at 9:30 pm” for a daily schedule.'; out.understood = true; continue; }
-      if (!pick.length || (!verb && level == null && color == null)) { out.partial = true; continue; }
-      carry = verb; carryLevel = level; carryColor = color;
+      if (!pick.length || (!verb && level == null && color == null && tone == null)) { out.partial = true; continue; }
+      carry = verb; carryLevel = level; carryColor = color; carryTone = tone;
       memo.last = pick.map((o) => o.id);
 
       for (const o of pick) {
@@ -298,6 +319,7 @@
         if (patch.on !== false && level != null && dimmable && !verb?.rel) patch.level = Math.max(level, 1);
         if (patch.on !== false && level === 0) patch = { on: false };
         if (color && o.kind === 'rgb' && patch.on !== false) patch.color = color;
+        if (tone && o.tones && patch.on !== false) patch.tone = toneFor(o, tone);
 
         if (at) {
           const automation = { name: `${o.name} ${patch.on ? 'on' : 'off'} at ${at}`, when: { at }, then: { output: o.id, on: patch.on !== false } };
@@ -312,7 +334,7 @@
       const o = ctx.outputs.find((x) => x.id === a.output);
       out.actions.push(a);
       const door = RISKY(o);
-      out.lines.push(`${o.name} ${door ? (a.on === false ? 'closing' : 'opening') : a.on === false ? 'off' : a.color ? `on, ${Object.entries(COLORS).find(([, h]) => h === a.color)?.[0] || a.color}` : a.level != null ? `on at ${a.level}%` : 'on'}`);
+      out.lines.push(`${o.name} ${door ? (a.on === false ? 'closing' : 'opening') : a.on === false ? 'off' : a.tone ? `on, ${a.tone} white` : a.color ? `on, ${Object.entries(COLORS).find(([, h]) => h === a.color)?.[0] || a.color}` : a.level != null ? `on at ${a.level}%` : 'on'}`);
     }
     out.understood = out.actions.length > 0 || (!!out.reply && !out.partial);
     return out;
