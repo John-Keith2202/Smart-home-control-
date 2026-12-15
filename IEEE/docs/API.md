@@ -35,7 +35,7 @@ are never sent to the node (no `set`, no `appliance`, not offered for automation
     "ip": "192.168.1.42", "rssi": -58, "uptime_s": 5234, "heap_free": 201344,
     "sensor": "dht22"
   },
-  "sensors": { "ok": true, "temperature_c": 24.6, "humidity_pct": 58.2 },
+  "sensors": { "ok": true, "room": "living", "temperature_c": 24.6, "humidity_pct": 58.2 },
   "comfort": { "min_c": 20, "max_c": 26 },
   "outputs": [
     { "id": "light", "name": "Ceiling light", "kind": "switch", "pin": 26, "room": "living", "on": true,
@@ -70,8 +70,11 @@ are never sent to the node (no `set`, no `appliance`, not offered for automation
 
 - `node.board` is optional, for nodes on a known board.
 - `node.rssi` is `null` when the node runs its own access point.
-- `node.sensor` is `"dht22"`, `"simulated"` or `"none"`. With `"none"` there is no `sensors` or `comfort` key.
-- `sensors.ok` is `false` when the sensor stopped answering; the last good reading is kept.
+- `node.sensor` is `"dht11"`, `"dht22"`, `"simulated"` or `"none"`. With `"none"` there is no `sensors` or `comfort` key.
+- `sensors.ok` is `false` when the sensor stopped answering; the last good reading is kept (none yet: no
+  `temperature_c` or `humidity_pct`).
+- `sensors.room` is the room the sensor sits in (`living`, `dining`, `kitchen`, `garage`, `hall`, `bed1`-`bed3`,
+  `bath`); the app shows the temperature in that room. Missing: the living room.
 - `outputs[].room` is the room of the house the output is in: `living`, `dining`, `kitchen`, `garage`
   (ground floor), `hall` (the stairs), `bed1`, `bed2`, `bed3`, `bath` (first floor), or `outside` (the front of
   the house: listed as "Outside" after the rooms; it has no room view). It's set in the node's config.h; an

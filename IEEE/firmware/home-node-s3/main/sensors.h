@@ -1,7 +1,7 @@
-// HomeNode S3 sensors: a DHT22 (temperature and humidity) and a light sensor (an LDR), both optional.
+// HomeNode S3 sensors: a DHT11 or DHT22 (temperature and humidity; DHT_TYPE in board.h) and a light sensor (an LDR), both optional.
 //
 // The PCB has neither. Wire them like this and they're picked up by themselves:
-//   DHT22 / AM2302   + to 3.3 V, - to GND, data to GPIO 41 (DHT_PIN), with a 10 kΩ from data to 3.3 V
+//   DHT11 / DHT22    + to 3.3 V, - to GND, data to GPIO 41 (DHT_PIN), with a 10 kΩ from data to 3.3 V
 //                    (the 3-pin modules have that resistor already)
 //   LDR              set LIGHT_SENSOR_PIN to an ADC1 pin (GPIO 1-10; on this PCB they're all outputs or the RGB
 //                    LED, so free one first): LDR from 3.3 V to the pin, 10 kΩ from the pin to GND
@@ -21,6 +21,7 @@ namespace sensors {
 static float tempC = NAN, humidity = NAN;
 static uint32_t readAt = 0;     // when the last good reading came
 static uint8_t fails = 0;
+static const char* dhtWhy = "";   // where the last reading failed
 
 // a reading that's no older than 15 s
 static bool tempOk() { return DHT_PIN >= 0 && !isnan(tempC) && millis() - readAt < 15000; }
@@ -33,27 +34,44 @@ static int32_t waitWhile(int level, uint32_t limit) {
   return micros() - start;
 }
 
-// one DHT22 reading (takes about 5 ms; the sensor can't be read more often than every 2 s)
-static bool readDht22(float& t, float& h) {
+#ifndef DHT_TYPE
+#define DHT_TYPE 22
+#endif
+#define DHT_NAME (DHT_TYPE == 11 ? "DHT11" : "DHT22")
+
+// one reading (about 5 ms after the start pulse; neither sensor may be read more often than every 2 s)
+static bool readDht(float& t, float& h) {
   if (DHT_PIN < 0) return false;
   uint8_t d[5] = {0};
   pinMode(DHT_PIN, OUTPUT);
   digitalWrite(DHT_PIN, LOW);
-  delay(2);                                    // start: over 1 ms low
+  delay(DHT_TYPE == 11 ? 20 : 2);              // start: a DHT11 needs over 18 ms low, a DHT22 over 1 ms
   static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
   bool ok = true;
   portENTER_CRITICAL(&mux);                    // the bits are tens of µs long: nothing may get in between
   pinMode(DHT_PIN, INPUT_PULLUP);
-  if (waitWhile(HIGH, 120) < 0 || waitWhile(LOW, 120) < 0 || waitWhile(HIGH, 120) < 0) ok = false;   // its answer
+  delayMicroseconds(55);                       // it waits 20-40 µs, then answers: low ~80 µs, high ~80 µs
+  if (waitWhile(HIGH, 300) < 0) { ok = false; dhtWhy = "no answer at all: the pin stays high (not wired, or the wrong pin)"; }
+  else if (waitWhile(LOW, 300) < 0) { ok = false; dhtWhy = "the pin stays low (data shorted to GND, or no pull-up)"; }
+  else if (waitWhile(HIGH, 300) < 0) { ok = false; dhtWhy = "it answered, then stopped"; }
+  int32_t lo[40], hi[40];
+  for (int i = 0; i < 40; i++) lo[i] = hi[i] = -2;                      // each bit: ~50 µs low, then high ~27 µs (0) or ~70 µs (1)
   for (int i = 0; ok && i < 40; i++) {
-    if (waitWhile(LOW, 90) < 0) { ok = false; break; }
-    int32_t high = waitWhile(HIGH, 110);     // ~27 µs: 0, ~70 µs: 1
-    if (high < 0) { ok = false; break; }
-    d[i / 8] = d[i / 8] << 1 | (high > 45);
+    lo[i] = waitWhile(LOW, 300);
+    hi[i] = lo[i] < 0 ? -1 : waitWhile(HIGH, 300);
+    if (lo[i] < 0 || hi[i] < 0) { ok = false; dhtWhy = lo[i] < 0 ? "a bit came too slow" : "a bit came too long"; }
   }
   portEXIT_CRITICAL(&mux);
-  if (!ok || (uint8_t)(d[0] + d[1] + d[2] + d[3]) != d[4]) return false;
-  h = (d[0] << 8 | d[1]) / 10.0f;
+  for (int i = 0; ok && i < 40; i++) d[i / 8] = d[i / 8] << 1 | (hi[i] > lo[i]);   // longer high than low: a 1
+  if (ok && (uint8_t)(d[0] + d[1] + d[2] + d[3]) != d[4]) { ok = false; dhtWhy = "the checksum is wrong (noise, or a long wire)"; }
+  if (!ok) return false;
+  if (DHT_TYPE == 11) {                        // DHT11: whole numbers, then tenths (bit 7 of the tenths: below 0)
+    h = d[0] + d[1] / 10.0f;
+    t = d[2] + (d[3] & 0x7F) / 10.0f;
+    if (d[3] & 0x80) t = -t;
+    return h > 0 && h <= 100 && t > -20 && t < 60;
+  }
+  h = (d[0] << 8 | d[1]) / 10.0f;              // DHT22: tenths, 16 bits (bit 15 of the temperature: below 0)
   t = ((d[2] & 0x7F) << 8 | d[3]) / 10.0f;
   if (d[2] & 0x80) t = -t;
   return h <= 100 && t > -40 && t < 80;
@@ -110,7 +128,7 @@ static void bhLoop() {
   }
 }
 
-// call from loop(): DHT22 every 3 s, BH1750 every second
+// call from loop(): the DHT every 3 s, BH1750 every second
 static void loop() {
   bhLoop();
   static uint32_t last = 0;
@@ -118,11 +136,12 @@ static void loop() {
   if (DHT_PIN < 0 || now - last < 3000) return;
   last = now;
   float t, h;
-  if (readDht22(t, h)) {
-    if (isnan(tempC)) Serial.printf("[sensor] DHT22 on GPIO %d: %.1f C, %.0f%%\n", DHT_PIN, t, h);
+  if (readDht(t, h)) {
+    if (isnan(tempC)) Serial.printf("[sensor] %s on GPIO %d: %.1f C, %.0f%%\n", DHT_NAME, DHT_PIN, t, h);
     tempC = t; humidity = h; readAt = now; fails = 0;
-  } else if (fails < 255 && ++fails == 3 && !isnan(tempC)) {
-    Serial.printf("[sensor] the DHT22 on GPIO %d stopped answering\n", DHT_PIN);
+  } else if (fails < 255 && ++fails == 3) {
+    if (!isnan(tempC)) Serial.printf("[sensor] the %s on GPIO %d stopped answering: %s\n", DHT_NAME, DHT_PIN, dhtWhy);
+    else Serial.printf("[sensor] no reading from the %s on GPIO %d: %s\n", DHT_NAME, DHT_PIN, dhtWhy);
   }
 }
 

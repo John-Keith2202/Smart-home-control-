@@ -603,6 +603,8 @@ body.panel-open .panel-key { visibility: hidden; }
 .big.warm { color: var(--warm); }
 .big.teal { color: var(--teal); }
 .climate .lbl { color: var(--muted); font-size: 12px; line-height: 16px; }
+.climate .where { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin: 0 0 2px; color: var(--muted); font-size: 13px; }
+.climate .where svg { width: 16px; height: 16px; flex: none; }
 .climate .note { grid-column: 1 / -1; margin-top: 6px; color: var(--muted); }
 .climate .note.warn { color: var(--negative); }
 .panel .chart { min-height: 0; }

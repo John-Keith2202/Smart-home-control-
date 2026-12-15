@@ -1,0 +1,347 @@
+{
+  "entries": {
+    "cmd-1797245653293": {
+      "key": "cmd-1797245653293",
+      "value": "{\"command\":\"sed -n 1113,1175p main/main.cpp\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T10:54:13.293Z",
+      "lastAccessed": "2026-12-14T10:54:13.293Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T10:54:13.293Z"
+    },
+    "cmd-1797245719581": {
+      "key": "cmd-1797245719581",
+      "value": "{\"command\":\"grep -n \\\"ARDUINO_USB\\\\|CDC\\\" sdkconfig | head; grep -rn \\\"HWCDC\\\\|USBSerial\\\\|Serial0\\\\|HWSerial\\\" main/*.cpp main/*.h | grep -v app_bundle | head\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T10:55:19.581Z",
+      "lastAccessed": "2026-12-14T10:55:19.581Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T10:55:19.581Z"
+    },
+    "cmd-1797246658147": {
+      "key": "cmd-1797246658147",
+      "value": "{\"command\":\"sed -n 270,330p main/main.cpp\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T11:10:58.147Z",
+      "lastAccessed": "2026-12-14T11:10:58.147Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T11:10:58.147Z"
+    },
+    "cmd-1797247502384": {
+      "key": "cmd-1797247502384",
+      "value": "{\"command\":\". ~/esp/esp-idf-v5.5/export.sh >/dev/null 2>&1 && idf.py -B build-luganda -DVOICE=luganda -DSERIAL_ON_UART=ON build 2>&1 | grep -E \\\"rror:|FATAL|binary size|build complete\\\"; grep -c \\\"VOICE_LUGANDA=1\\\" build-luganda/compile_commands.json\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T11:25:02.384Z",
+      "lastAccessed": "2026-12-14T11:25:02.384Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T11:25:02.384Z"
+    },
+    "cmd-1797256395499": {
+      "key": "cmd-1797256395499",
+      "value": "{\"command\":\"ps -eo pid,args | grep \\\"[l]ive_map.py\\\" || echo \\\"test stopped\\\"; tail -12 /tmp/claude-1000/-home-keith-Desktop-Demo-IEEE/f2a9e270-5120-4675-919a-b01b95e50fa4/tasks/b2s301ke3.output; echo ---; cat /tmp/claude-1000/-home-keith-Desktop-Demo-IEEE/f2a9e270-5120-4675-919a-b01b95e50fa4/tasks/bu0rzynd8.output\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T13:53:15.499Z",
+      "lastAccessed": "2026-12-14T13:53:15.499Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T13:53:15.499Z"
+    },
+    "cmd-1797256519576": {
+      "key": "cmd-1797256519576",
+      "value": "{\"command\":\"sed -n 1,20p CMakeLists.txt; git diff CMakeLists.txt\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T13:55:19.576Z",
+      "lastAccessed": "2026-12-14T13:55:19.576Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T13:55:19.576Z"
+    },
+    "cmd-1797256577379": {
+      "key": "cmd-1797256577379",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE/tools/luganda && sed -n 26,80p luganda.py; grep -n \\\"^def \\\\|pocketsphinx\\\\|Decoder\\\\|import\\\" luganda.py | head -40\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T13:56:17.379Z",
+      "lastAccessed": "2026-12-14T13:56:17.379Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T13:56:17.379Z"
+    },
+    "cmd-1797256910584": {
+      "key": "cmd-1797256910584",
+      "value": "{\"command\":\"cat /tmp/claude-1000/-home-keith-Desktop-Demo-IEEE/f2a9e270-5120-4675-919a-b01b95e50fa4/tasks/bvviqhn75.output; cd /tmp/claude-1000/s/741006306036/scratchpad/mak/kw && find . -maxdepth 3 -type d | head -12; find . -maxdepth 3 -type d | wc -l; f=$(find . -name \\\"*.wav\\\" | head -1); echo \\\"$f\\\"; ffprobe -v error -show_entries stream=sample_rate,channels,codec_name -show_entries format=duration -of compact \\\"$f\\\"\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T14:01:50.584Z",
+      "lastAccessed": "2026-12-14T14:01:50.584Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T14:01:50.584Z"
+    },
+    "cmd-1797257413516": {
+      "key": "cmd-1797257413516",
+      "value": "{\"command\":\"grep -n \\\"MAX_CMDS\\\\|struct VoiceCmd\\\" -A3 main/*.h main/main.cpp | grep -v app_bundle | head -20; sed -n 60,100p main/voice.h\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T14:10:13.516Z",
+      "lastAccessed": "2026-12-14T14:10:13.516Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T14:10:13.516Z"
+    },
+    "cmd-1797258593232": {
+      "key": "cmd-1797258593232",
+      "value": "{\"command\":\"mkdir -p /tmp/claude-1000/s/741006306036/scratchpad/tflm && cd /tmp/claude-1000/s/741006306036/scratchpad/tflm && curl -s \\\"https://components.espressif.com/api/components/espressif/esp-tflite-micro\\\" | python3 -c \\\"\\nimport json,sys; d=json.load(sys.stdin); vs=d.get('versions',[])\\nprint([ (v['version'], v.get('dependencies') and [x.get('spec') for x in v['dependencies'] if x.get('name')=='idf']) for v in vs[:4]])\\nprint(vs[0].get('url') or vs[0].get('download_url'))\\\"\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T14:29:53.232Z",
+      "lastAccessed": "2026-12-14T14:29:53.232Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T14:29:53.232Z"
+    },
+    "cmd-1797258608177": {
+      "key": "cmd-1797258608177",
+      "value": "{\"command\":\"cd /tmp/claude-1000/s/741006306036/scratchpad/tflm/c/examples/micro_speech/main && cat micro_model_settings.h | grep -v \\\"^//\\\\|^$\\\" | head -30; sed -n 1,200p micro_features_generator.cc | grep -v \\\"^//\\\\|^ *//\\\" | head -120\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T14:30:08.177Z",
+      "lastAccessed": "2026-12-14T14:30:08.177Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T14:30:08.177Z"
+    },
+    "cmd-1797258638925": {
+      "key": "cmd-1797258638925",
+      "value": "{\"command\":\"/tmp/claude-1000/s/741006306036/scratchpad/ttsenv/bin/python -u make_tts.py --per 60 2>&1 | grep -v -i \\\"warn\\\\|Loading weights\\\"\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T14:30:38.925Z",
+      "lastAccessed": "2026-12-14T14:30:38.925Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T14:30:38.925Z"
+    },
+    "cmd-1797258666178": {
+      "key": "cmd-1797258666178",
+      "value": "{\"command\":\"H=/tmp/claude-1000/s/741006306036/scratchpad/tflm/c/examples/micro_speech/main/audio_preprocessor_int8_model_data.h && head -c 600 $H | tail -c 300; python3 - \\\"$H\\\" <<'EOF'\\nimport re, sys\\nsrc = open(sys.argv[1]).read()\\nbody = src[src.index('{', src.index('g_audio_preprocessor_int8_tflite')) + 1: src.index('}', src.index('g_audio_preprocessor_int8_tflite'))]\\ndata = bytes(int(x, 16) for x in re.findall(r'0x[0-9a-fA-F]{2}', body))\\nopen('audio_preprocessor_int8.tflite', 'wb').write(data); print(len(data), 'bytes; TFL3 magic:', data[4:8])\\nEOF\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T14:31:06.178Z",
+      "lastAccessed": "2026-12-14T14:31:06.178Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T14:31:06.178Z"
+    },
+    "cmd-1797258736158": {
+      "key": "cmd-1797258736158",
+      "value": "{\"command\":\"python3 - <<'EOF'\\np='prepare.py'; s=open(p).read()\\ni=s.index(\\\"    def silence_job(j):\\\"); j=s.index(\\\"    X, y, split = np.stack(X)\\\")\\ns=s[:i]+\\\"\\\"\\\"    X, y, split = [], [], []\\n    with Pool(11) as pool:\\n        for k, res in enumerate(pool.imap_unordered(run_job, jobs, chunksize=8)):\\n            for f, l, s_ in res: X.append(f); y.append(l); split.append(s_)\\n            if k % 2000 == 0: print(f'  {k}/{len(jobs)}', flush=True)\\n\\\"\\\"\\\"+s[j:]\\ns=s.replace(\\\"\\\"\\\"if __name__ == '__main__':\\\"\\\"\\\",\\\"\\\"\\\"def run_job(job):\\n    if job[0] is None:                                            # silence and noise only\\n        rng = np.random.default_rng(job[4])\\n        w = noise(WIN, rng) * 10 ** (rng.uniform(-60, -20) / 20) if rng.random() < 0.7 else babble_at(job[5], rng) * 10 ** (rng.uniform(-50, -30) / 20)\\n        return [(features(np.clip(w * 32767, -32768, 32767).astype(np.int16)), 0, job[2])]\\n    return work(job)\\n\\n\\nif __name__ == '__main__':\\\"\\\"\\\")\\ns=s.replace(\\\"    rng = np.random.default_rng(7)\\\\n\\\",\\\"\\\")\\nopen(p,'w').write(s)\\nEOF\\npython3 -c \\\"import ast; ast.parse(open('prepare.py').read()); print('ok')\\\"; tail -12 prepare.py\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T14:32:16.158Z",
+      "lastAccessed": "2026-12-14T14:32:16.158Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T14:32:16.158Z"
+    },
+    "cmd-1797258759010": {
+      "key": "cmd-1797258759010",
+      "value": "{\"command\":\"uv pip install -q --python /tmp/claude-1000/s/741006306036/scratchpad/tfenv/bin/python tflite-micro 2>&1 | tail -2; /tmp/claude-1000/s/741006306036/scratchpad/tfenv/bin/python - <<'EOF' 2>&1 | grep -v -i \\\"warning\\\\|oneDNN\\\\|cuda\\\\|tensorrt\\\"\\nimport numpy as np, time\\nfrom tflite_micro.python.tflite_micro import runtime\\nit = runtime.Interpreter.from_file('audio_preprocessor_int8.tflite')\\nprint('input', it.get_input_details(0)); print('output', it.get_output_details(0))\\nx = (np.sin(2*np.pi*440*np.arange(480)/16000)*8000).astype(np.int16).reshape(1,480)\\nt=time.time()\\nfor _ in range(149): it.set_input(x,0); it.invoke()\\nprint('149 frames in %.3f s' % (time.time()-t)); print(it.get_output(0)[0][:12])\\nEOF\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T14:32:39.010Z",
+      "lastAccessed": "2026-12-14T14:32:39.010Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T14:32:39.010Z"
+    },
+    "cmd-1797258799173": {
+      "key": "cmd-1797258799173",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE/firmware/home-node-s3 && du -sh managed_components build* 2>/dev/null; ls\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T14:33:19.173Z",
+      "lastAccessed": "2026-12-14T14:33:19.173Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T14:33:19.173Z"
+    },
+    "cmd-1797259062669": {
+      "key": "cmd-1797259062669",
+      "value": "{\"command\":\"cd /home/keith/Desktop/Demo/IEEE/tools/luganda-kws && find data/tts -name \\\"*.wav\\\" | wc -l; for w in 0 1 2 3 4 5; do tail -1 /tmp/claude-1000/s/741006306036/scratchpad/tts_w$w.log; done\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T14:37:42.669Z",
+      "lastAccessed": "2026-12-14T14:37:42.669Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T14:37:42.669Z"
+    },
+    "cmd-1797260494132": {
+      "key": "cmd-1797260494132",
+      "value": "{\"command\":\"ls /dev/ttyACM* /dev/ttyUSB* 2>&1; ls -l /dev/serial/by-id/ 2>&1 | grep -o \\\"usb-.*\\\"; journalctl -k -n 8 --no-pager 2>/dev/null | grep -i -E \\\"usb|tty|disconnect\\\" | tail -5\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-14T15:01:34.132Z",
+      "lastAccessed": "2026-12-14T15:01:34.132Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-13T15:01:34.132Z"
+    },
+    "cmd-1797318161121": {
+      "key": "cmd-1797318161121",
+      "value": "{\"command\":\"cd /tmp/claude-1000/s/741006306036/scratchpad && grep -n 'play\\\\|wpctl\\\\|amixer' live_map.py | head\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T07:02:41.121Z",
+      "lastAccessed": "2026-12-15T07:02:41.121Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T07:02:41.121Z"
+    },
+    "cmd-1797319080522": {
+      "key": "cmd-1797319080522",
+      "value": "{\"command\":\"cd /tmp/claude-1000/s/741006306036/scratchpad && ls -la dumps tflm | head -30; head -30 board_kws_v1.txt\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T07:18:00.522Z",
+      "lastAccessed": "2026-12-15T07:18:00.522Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T07:18:00.522Z"
+    },
+    "cmd-1797319402336": {
+      "key": "cmd-1797319402336",
+      "value": "{\"command\":\"grep -n 'wake()\\\\|command()\\\\|timeout()\\\\|beep\\\\|tone\\\\|BUZZ' signals.h | head -30\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T07:23:22.336Z",
+      "lastAccessed": "2026-12-15T07:23:22.336Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T07:23:22.336Z"
+    },
+    "cmd-1797319470553": {
+      "key": "cmd-1797319470553",
+      "value": "{\"command\":\"sed -n 364,472p luganda.py; sed -n 536,545p luganda.py; grep -n \\\"real\\\\|clips\\\" ../luganda-kws/prepare.py | head -20\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T07:24:30.553Z",
+      "lastAccessed": "2026-12-15T07:24:30.553Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T07:24:30.553Z"
+    },
+    "cmd-1797319806749": {
+      "key": "cmd-1797319806749",
+      "value": "{\"command\":\"grep -n \\\"^void loop\\\\|^void setup\\\" -A 12 main.cpp | head -40\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T07:30:06.749Z",
+      "lastAccessed": "2026-12-15T07:30:06.749Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T07:30:06.749Z"
+    },
+    "cmd-1797337709326": {
+      "key": "cmd-1797337709326",
+      "value": "{\"command\":\"cd /tmp && timeout 20 ~/.espressif/python_env/idf5.5_py3.14_env/bin/python -c \\\"\\nimport serial,time\\ns=serial.Serial('/dev/ttyACM0',115200,timeout=0.5);t=time.time()\\nwhile time.time()-t<18:\\n  l=s.readline().decode(errors='replace').strip()\\n  if l and 'pass' not in l.lower(): print(l)\\n  if 'Ready' in l: break\\n\\\" 2>&1 | tail -15\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T12:28:29.326Z",
+      "lastAccessed": "2026-12-15T12:28:29.326Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T12:28:29.326Z"
+    },
+    "cmd-1797337814605": {
+      "key": "cmd-1797337814605",
+      "value": "{\"command\":\"sed -n 1000,1100p main.cpp; sed -n 1180,1238p main.cpp\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T12:30:14.605Z",
+      "lastAccessed": "2026-12-15T12:30:14.605Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T12:30:14.605Z"
+    },
+    "cmd-1797337862586": {
+      "key": "cmd-1797337862586",
+      "value": "{\"command\":\"sed -n 365,395p main.cpp; sed -n 50,60p voice.h\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T12:31:02.586Z",
+      "lastAccessed": "2026-12-15T12:31:02.586Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T12:31:02.586Z"
+    },
+    "cmd-1797339677571": {
+      "key": "cmd-1797339677571",
+      "value": "{\"command\":\"sed -n 1,70p sensors.h; sed -n 110,136p sensors.h\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T13:01:17.571Z",
+      "lastAccessed": "2026-12-15T13:01:17.571Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T13:01:17.571Z"
+    },
+    "cmd-1797339709158": {
+      "key": "cmd-1797339709158",
+      "value": "{\"command\":\"cat /tmp/claude-1000/-home-keith-Desktop-Demo-IEEE/f2a9e270-5120-4675-919a-b01b95e50fa4/tasks/bvxnsm38y.output\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T13:01:49.158Z",
+      "lastAccessed": "2026-12-15T13:01:49.158Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T13:01:49.158Z"
+    },
+    "cmd-1797340192400": {
+      "key": "cmd-1797340192400",
+      "value": "{\"command\":\"sed -n 925,1000p app/js/app.js; grep -n \\\"living\\\" app/js/rooms.js | head -5; grep -n \\\"telemetry\\\" app/js/app.js | head\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T13:09:52.400Z",
+      "lastAccessed": "2026-12-15T13:09:52.400Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T13:09:52.400Z"
+    },
+    "cmd-1797340203910": {
+      "key": "cmd-1797340203910",
+      "value": "{\"command\":\"sed -n 1,30p tools/bundle-app.mjs | grep -n \\\"out\\\\|usage\\\\|argv\\\\|firmware\\\" ; sed -n 295,312p app/index.html; grep -n \\\"case 'sample'\\\\|case 'telemetry'\\\" -A6 app/js/app.js | head -20; grep -n \\\"\\\\\\\"sample\\\\\\\"\\\" firmware/home-node-s3-tflite/main/main.cpp | head\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T13:10:03.910Z",
+      "lastAccessed": "2026-12-15T13:10:03.910Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T13:10:03.910Z"
+    },
+    "cmd-1797340215606": {
+      "key": "cmd-1797340215606",
+      "value": "{\"command\":\"sed -n 760,800p app/js/app.js; grep -n \\\"let roomId\\\\|roomId =\\\" app/js/app.js | head -5\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T13:10:15.606Z",
+      "lastAccessed": "2026-12-15T13:10:15.606Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T13:10:15.606Z"
+    },
+    "cmd-1797340371645": {
+      "key": "cmd-1797340371645",
+      "value": "{\"command\":\"curl -s -m 5 http://10.102.92.145/api/state | python3 -c \\\"import json,sys; d=json.load(sys.stdin); print('node.sensor =', d['node'].get('sensor')); print('sensors =', d.get('sensors'))\\\"\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T13:12:51.645Z",
+      "lastAccessed": "2026-12-15T13:12:51.645Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T13:12:51.645Z"
+    },
+    "cmd-1797340377545": {
+      "key": "cmd-1797340377545",
+      "value": "{\"command\":\"curl -s -m 5 http://10.102.92.145/api/history | head -c 200; echo\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T13:12:57.545Z",
+      "lastAccessed": "2026-12-15T13:12:57.545Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T13:12:57.545Z"
+    },
+    "cmd-1797340863171": {
+      "key": "cmd-1797340863171",
+      "value": "{\"command\":\"sed -n 130,180p voice.h\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T13:21:03.171Z",
+      "lastAccessed": "2026-12-15T13:21:03.171Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T13:21:03.171Z"
+    },
+    "cmd-1797341036928": {
+      "key": "cmd-1797341036928",
+      "value": "{\"command\":\"cat /tmp/claude-1000/s/741006306036/scratchpad/board_eval.py\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T13:23:56.928Z",
+      "lastAccessed": "2026-12-15T13:23:56.928Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T13:23:56.928Z"
+    },
+    "cmd-1797341196951": {
+      "key": "cmd-1797341196951",
+      "value": "{\"command\":\"grep SERIAL_ON_UART build/CMakeCache.txt; sed -n 5,16p CMakeLists.txt\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T13:26:36.951Z",
+      "lastAccessed": "2026-12-15T13:26:36.951Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T13:26:36.951Z"
+    },
+    "cmd-1797349491541": {
+      "key": "cmd-1797349491541",
+      "value": "{\"command\":\"sed -n 1,160p prepare.py; ls model data | head -30\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T15:44:51.541Z",
+      "lastAccessed": "2026-12-15T15:44:51.541Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T15:44:51.541Z"
+    },
+    "cmd-1797349671540": {
+      "key": "cmd-1797349671540",
+      "value": "{\"command\":\"P=/tmp/claude-1000/s/741006306036/scratchpad/tfenv/bin/python && (time $P prepare.py) > /tmp/claude-1000/s/741006306036/scratchpad/prepare_v2.log 2>&1 && (time $P train.py --epochs 40) > /tmp/claude-1000/s/741006306036/scratchpad/train_v2.log 2>&1; tail -3 /tmp/claude-1000/s/741006306036/scratchpad/prepare_v2.log; grep -v \\\"^WARNING\\\\|^I0000\\\\|^W0000\\\" /tmp/claude-1000/s/741006306036/scratchpad/train_v2.log | tail -45\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-15T15:47:51.540Z",
+      "lastAccessed": "2026-12-15T15:47:51.540Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-14T15:47:51.540Z"
+    }
+  },
+  "version": "3.0.0"
+}

@@ -11,6 +11,7 @@ tools/cars/.cache/
 # home-node-s3 (ESP-IDF build)
 firmware/home-node-s3/main/secrets.h
 firmware/home-node-s3/build/
+firmware/home-node-s3/build-*/
 firmware/home-node-s3/managed_components/
 firmware/home-node-s3/sdkconfig
 firmware/home-node-s3/sdkconfig.old
@@ -18,3 +19,11 @@ firmware/home-node-s3/sdkconfig.old
 # Luganda voice tooling: local Python env and voice recordings (people's voices: keep them out of git)
 tools/luganda/.venv/
 tools/luganda/clips/
+
+# home-node-s3-tflite (the same, with the Luganda TFLite command model)
+firmware/home-node-s3-tflite/main/secrets.h
+firmware/home-node-s3-tflite/build/
+firmware/home-node-s3-tflite/build-*/
+firmware/home-node-s3-tflite/managed_components/
+firmware/home-node-s3-tflite/sdkconfig
+firmware/home-node-s3-tflite/sdkconfig.old

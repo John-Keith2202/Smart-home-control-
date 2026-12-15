@@ -1,0 +1,25 @@
+# The English commands of the HomeNode S3 firmware (board.h: VOICE_ENGLISH), for the board test only:
+#   python luganda.py board-test --phrases phrases-english.txt
+# The board builds these itself from each output's "say" name in board.h ("turn on the <say>"), so this file
+# doesn't change what it understands: keep it in step with board.h. Same format as phrases.txt.
+# Not here (they don't switch a light): party mode, the questions, "connect to the internet".
+light         | turn on the living room light   | turn off the living room light
+light         | turn on the light               | turn off the light
+lamp          | turn on the lamp                | turn off the lamp
+fan           | turn on the fan                 | turn off the fan
+dining_light  | turn on the dining room light   | turn off the dining room light
+kitchen_light | turn on the kitchen light       | turn off the kitchen light
+garage_light  | turn on the garage light        | turn off the garage light
+stair_lights  | turn on the stair lights        | turn off the stair lights
+bed1_light    | turn on the bedroom one light   | turn off the bedroom one light
+bed2_light    | turn on the bedroom two light   | turn off the bedroom two light
+bed3_light    | turn on the bedroom three light | turn off the bedroom three light
+bath_light    | turn on the bathroom light      | turn off the bathroom light
+nook_light    | turn on the nook light          | turn off the nook light
+nook_lamps    | turn on the reading lights      | turn off the reading lights
+rgb           | turn on the mood light          | turn off the mood light
+carport_light | turn on the carport lamp        | turn off the carport lamp
+@all          | turn on all the lights          | turn off all the lights
+@good_night   | good night
+@good_morning | good morning
+@thanks       | thank you

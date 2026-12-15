@@ -77,6 +77,10 @@
   const voiceOf = () => S()?.voice || null;
   const comfortOf = () => S()?.comfort || { min_c: 20, max_c: 26 };
   const roomName = () => S()?.node?.name || 'Your room';
+  // the room the temperature sensor sits in (the node says; living room if it doesn't), and a reading to show
+  const sensorRoom = () => (ROOMS[S()?.sensors?.room] ? S().sensors.room : 'living');
+  const sensorRoomName = () => ROOMS[sensorRoom()].name;
+  const hasReading = () => hasSensor() && Number.isFinite(S().sensors?.temperature_c);
 
   // ------------------------------------------------------------------ where is the node?
   const saved = () => (localStorage.getItem('homenode.address') || '').trim();
@@ -642,7 +646,16 @@
     const el = bind('roomGlance');
     el.hidden = !hasSensor();
     if (el.hidden) return;
-    const s = S().sensors, c = comfortOf(), temp = s.temperature_c;
+    const s = S().sensors, c = comfortOf(), where = sensorRoomName();
+    if (!hasReading()) {                          // fitted, but no reading yet: say so instead of a number
+      el.dataset.tone = 'ok';
+      el.innerHTML = `<div class="g-text"><span class="g-value num">–<small>°C</small></span>
+        <span class="g-label">${esc(where)} · sensor not answering</span></div>`;
+      el.title = `${where}: the temperature sensor isn’t answering. Check its wiring.`;
+      el.setAttribute('aria-label', el.title);
+      return;
+    }
+    const temp = s.temperature_c;
     // the dial runs 10…35 °C over three quarters of a turn; inside the comfort band it is teal
     const t = Math.min(1, Math.max(0, (temp - 10) / 25));
     const tone = temp < c.min_c ? 'cool' : temp > c.max_c ? 'warm' : 'ok';
@@ -656,10 +669,10 @@
       </svg>
       <div class="g-text">
         <span class="g-value num">${temp.toFixed(1)}<small>°C</small></span>
-        <span class="g-label"><span class="on-wide">Living room · ${Math.round(s.humidity_pct)} % humidity</span><span class="on-phone">Living room</span></span>
+        <span class="g-label"><span class="on-wide">${esc(where)} · ${Math.round(s.humidity_pct)} % humidity${s.ok ? '' : ' · last reading'}</span><span class="on-phone">${esc(where)}</span></span>
       </div>`;
-    el.title = `Living room: ${temp.toFixed(1)} °C, ${Math.round(s.humidity_pct)} % humidity. ${word} (comfort ${c.min_c}–${c.max_c} °C).`;
-    el.setAttribute('aria-label', `Living room ${temp.toFixed(1)} °C, ${Math.round(s.humidity_pct)} % humidity, ${word}`);
+    el.title = `${where}: ${temp.toFixed(1)} °C, ${Math.round(s.humidity_pct)} % humidity. ${word} (comfort ${c.min_c}–${c.max_c} °C).`;
+    el.setAttribute('aria-label', `${where} ${temp.toFixed(1)} °C, ${Math.round(s.humidity_pct)} % humidity, ${word}`);
   }
 
   // the weather's city: a small form that pops out of the weather tile
@@ -782,8 +795,9 @@
       f.textContent = connNote || (app.conn === 'offline' ? `Tried ${nodeHost()}. Retrying on its own.` : `Looking for ${nodeHost()}.`);
       return;
     }
-    if (roomId !== 'living') readoutForRoom(h, rows, f, btn);
-    else if (hasSensor()) readoutForSensor(h, rows, f, btn); else readoutForOutputs(h, rows, f, btn);
+    if (hasSensor() && roomId === sensorRoom()) readoutForSensor(h, rows, f, btn);   // where the sensor is
+    else if (roomId !== 'living') readoutForRoom(h, rows, f, btn);
+    else readoutForOutputs(h, rows, f, btn);
     if (app.conn !== 'live') f.innerHTML += ` <span class="warn">Offline since ${clock(app.offlineSince || new Date())}; showing the last state.</span>`;
   }
 
@@ -1388,16 +1402,17 @@
     meta.textContent = '';
     if (!S()) { host.innerHTML = '<p class="empty-line">Waiting for the node.</p>'; return; }
     if (!hasSensor()) {
-      host.innerHTML = '<p class="empty-line">This board has no temperature sensor. A DHT22 or SHT31 on a free pin would show the room’s temperature and humidity here.</p>';
+      host.innerHTML = '<p class="empty-line">This board has no temperature sensor. A DHT11, DHT22 or SHT31 on a free pin would show the room’s temperature and humidity here.</p>';
       return;
     }
     const s = S().sensors, c = comfortOf();
-    if (!s?.ok) { host.innerHTML = '<p class="empty-line">The sensor isn’t answering. Check its wiring; the controls still work.</p>'; return; }
+    if (!s?.ok) { host.innerHTML = `<p class="empty-line">The sensor in the ${esc(sensorRoomName().toLowerCase())} isn’t answering. Check its wiring; the controls still work.</p>`; return; }
     const t = s.temperature_c, hu = s.humidity_pct, hot = t > c.max_c, cold = t < c.min_c;
     const note = hot ? `${nf1.format(t - c.max_c)}${NB}°C above your ${nf0.format(c.max_c)}${NB}°C limit`
       : cold ? `${nf1.format(c.min_c - t)}${NB}°C below your ${nf0.format(c.min_c)}${NB}°C floor`
       : `Comfortable: ${nf0.format(c.min_c)}–${nf0.format(c.max_c)}${NB}°C`;
     host.innerHTML = `<div class="climate">
+      <p class="where">${icon('temp')}${esc(sensorRoomName())}</p>
       <div><div class="big warm num">${unit(nf1.format(t), '°C')}</div><div class="lbl">Temperature</div></div>
       <div><div class="big teal num">${unit(nf1.format(hu), '%')}</div><div class="lbl">Humidity</div></div>
       <p class="note${hot || cold ? ' warn' : ''}">${note}</p>

@@ -1,0 +1,37 @@
+int8 model: 48008 bytes, 25437 parameters
+validation windows: 2816; right: 98.9%
+commands: 99.4% right; taken for another command: 0.3%
+other speech and noise taken for a command: 0.3%
+  with a 50% threshold: commands acted on right 99.4%, wrong 0.1%; false alarms on other speech 0.25%
+  with a 70% threshold: commands acted on right 99.0%, wrong 0.1%; false alarms on other speech 0.08%
+  with a 85% threshold: commands acted on right 98.6%, wrong 0.0%; false alarms on other speech 0.00%
+per class (right / count, most confused with):
+  _silence_                                   97.7% of  215   → _unknown_ (5)
+  _unknown_                                   98.4% of  981   → _silence_ (13)
+  koleeza ettaala mu ddiiro                  100.0% of   60
+  zikiza ettaala mu ddiiro                   100.0% of   60
+  koleeza ettaala entono                      98.3% of   60   → koleeza ettaala mu ddiiro (1)
+  zikiza ettaala entono                      100.0% of   60
+  koleeza ekiwujjo                            96.7% of   60   → _unknown_ (2)
+  zikiza ekiwujjo                            100.0% of   60
+  koleeza ettaala ku mmeeza                  100.0% of   60
+  zikiza ettaala ku mmeeza                   100.0% of   60
+  koleeza ettaala mu ffumbiro                 98.3% of   60   → koleeza ettaala mu ggaraji (1)
+  zikiza ettaala mu ffumbiro                 100.0% of   60
+  koleeza ettaala mu ggaraji                 100.0% of   60
+  zikiza ettaala mu ggaraji                   98.3% of   60   → _unknown_ (1)
+  koleeza ettaala ku madaala                 100.0% of   60
+  zikiza ettaala ku madaala                   98.3% of   60   → zikiza ettaala mu kinaabiro (1)
+  koleeza ettaala mu kisenge ekisooka         98.3% of   60   → koleeza ettaala mu kisenge eky'okubiri (1)
+  zikiza ettaala mu kisenge ekisooka         100.0% of   60
+  koleeza ettaala mu kisenge eky'okubiri     100.0% of   60
+  zikiza ettaala mu kisenge eky'okubiri      100.0% of   60
+  koleeza ettaala mu kisenge eky'okusatu     100.0% of   60
+  zikiza ettaala mu kisenge eky'okusatu       98.3% of   60   → zikiza ettaala mu kisenge eky'okubiri (1)
+  koleeza ettaala mu kinaabiro               100.0% of   60
+  zikiza ettaala mu kinaabiro                100.0% of   60
+  koleeza ettaala zonna                      100.0% of   60
+  zikiza ettaala zonna                       100.0% of   60
+  sula bulungi                                98.3% of   60   → _unknown_ (1)
+  wasuze otya                                100.0% of   60
+  webale nnyo                                100.0% of   60

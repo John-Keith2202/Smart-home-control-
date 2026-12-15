@@ -116,7 +116,7 @@ if (!VOICE) {
 }
 
 const agoS = (t) => Math.max(0, Math.round((Date.now() - t) / 1000));
-const sensors = () => ({ temperature_c: r1(temperature), humidity_pct: r1(humidity), ok: true });
+const sensors = () => ({ temperature_c: r1(temperature), humidity_pct: r1(humidity), ok: true, room: 'living' });
 const nodeInfo = () => ({ ...node, uptime_s: agoS(bootedAt), heap_free: (VOICE ? 96512 : 201344) - Math.floor(Math.random() * 2048) });
 const outputJson = ({ changedAt, ...o }) => ({ ...o, changed_ago_s: agoS(changedAt) });
 const voiceJson = () => ({

@@ -471,8 +471,10 @@ HEARD = r'\[voice\] heard "([^"]*)" \(p=([0-9.]+)'
 
 
 def cmd_board_test(args):
-    global args_echo
+    global args_echo, PHRASES
     args_echo = args.echo
+    if args.phrases:                     # another phrase table, e.g. phrases-english.txt for the English build
+        PHRASES = os.path.abspath(args.phrases)
     items = load_phrases()
     by_text = {it["text"]: it for it in items}
     ser = Serial(args.port)
@@ -544,6 +546,7 @@ def main():
     p.add_argument("--clips", help="play a saved session's clips through the speakers, instead of you speaking")
     p.add_argument("--rounds", type=int, default=2)
     p.add_argument("--echo", action="store_true", help="show the board's serial lines too")
+    p.add_argument("--phrases", help="phrase table to test (default phrases.txt); phrases-english.txt for the English build")
     p.set_defaults(fn=cmd_board_test)
 
     args = ap.parse_args()

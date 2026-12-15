@@ -63,6 +63,8 @@ static volatile int nextCount = 0;
 static volatile bool running = false;
 static volatile int32_t peak = 0;        // the loudest sample since takePeak()
 static volatile uint32_t wakes = 0;      // wake words heard since start-up
+static volatile bool hearing = false;    // someone is talking while it waits for a command (the face listens hard)
+static volatile uint32_t deadline = 0;   // millis() when it gives up waiting for a command (the face's countdown)
 static int takePeak() { int p = peak; peak = 0; return p > 32767 ? 32767 : p; }
 
 static const char* phraseFor(const char* recognised, int commandId) {   // our spelling of the phrase MultiNet heard
@@ -130,6 +132,7 @@ static void feedTask(void*) {
 static void detectTask(void*) {
   bool listening = false;
   int speechFrames = 0;                                 // speech heard since the wake word or the last command
+  uint32_t speechAt = 0;                                // when the voice detector last heard speech
   for (;;) {
     afe_fetch_result_t* res = afe->fetch(afeData);
     if (!res || res->ret_value == ESP_FAIL) continue;
@@ -147,12 +150,14 @@ static void detectTask(void*) {
         afe->disable_wakenet(afeData);
         mn->clean(mnData);
         speechFrames = 0;
+        hearing = false; deadline = millis() + VOICE_COMMAND_TIMEOUT_MS;
         cb(WAKE, -1, nullptr);
       }
       continue;
     }
 
-    if (res->vad_state == VAD_SPEECH) speechFrames++;
+    if (res->vad_state == VAD_SPEECH) { speechFrames++; speechAt = millis(); }
+    hearing = speechFrames > 0 && millis() - speechAt < 400;   // talking now (or a moment ago)
     esp_mn_state_t st = mn->detect(mnData, res->data);
     if (st == ESP_MN_STATE_DETECTED) {
       esp_mn_results_t* r = mn->get_results(mnData);
@@ -160,12 +165,13 @@ static void detectTask(void*) {
         Serial.printf("[voice] heard \"%s\" (p=%.2f", phraseFor(r->string, r->command_id[0]), r->prob[0]);
         for (int i = 1; i < r->num; i++) Serial.printf("; or \"%s\" %.2f", phraseFor("", r->command_id[i]), r->prob[i]);
         Serial.println(")");
+        hearing = false; deadline = millis() + VOICE_COMMAND_TIMEOUT_MS;   // (fresh timeout below)
         cb(COMMAND, r->command_id[0], phraseFor(r->string, r->command_id[0]));
       }
       mn->clean(mnData);              // keep listening for a follow-up, with a fresh timeout
       speechFrames = 0;
     } else if (st == ESP_MN_STATE_TIMEOUT) {
-      listening = false;
+      listening = false; hearing = false;
       mn->clean(mnData);
       afe->enable_wakenet(afeData);
       bool talked = speechFrames >= 12;  // ~0.4 s of speech: someone said something it doesn't know

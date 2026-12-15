@@ -3,13 +3,14 @@
 //   status (idle)          the speech engine isn't running: sad, with a tear now and then
 //                          no Wi-Fi (the board runs its own network): unsure
 //                          a light is on: smiling, blinking every few seconds
-//                          everything off: asleep, snoring
+//                          everything off: asleep, breathing slowly
 // The faces are eyes and a mouth only, no outline.
 //   Wi-Fi                  joining: the signal builds up; joined: the signal, a tick, a grin; couldn't join: the
 //                          signal with a cross, then a tear
 //   "Hey Nova"             an excited bounce, then all ears: an open mouth, and along the bottom row a bar that
 //                          runs out until the command time is up (it starts again after each command, and blinks
-//                          in the last 1.5 s)
+//                          in the last 1.5 s); while someone is saying a command the bar stops, the lips close
+//                          and a dot sweeps along the bottom until it has worked out what was said
 //   a command / a change   no words: a picture of the room, then the appliance going on or off:
 //                            rooms: sofa (living room), table (dining), pot (kitchen), car (garage), stairs (the
 //                            stair lights), the nook under the stairs (its strip and reading lights), car (the
@@ -60,7 +61,15 @@ static void sendAll(uint8_t reg, uint8_t v) {
   memset(d, v, sizeof d);
   send(reg, d);
 }
-static void brightness(uint8_t level) { sendAll(0x0A, level & 0x0F); }   // 0-15
+static uint8_t bright = 0;
+static void brightness(uint8_t v) { bright = v & 0x0F; sendAll(0x0A, bright); }   // 0-15
+static void setup() {    // the chip's settings; sent again every second, so a glitch (a relay switching nearby) heals
+  sendAll(0x0F, 0);      // display test off
+  sendAll(0x09, 0);      // no BCD decoding: raw pixels
+  sendAll(0x0B, 7);      // all 8 rows
+  sendAll(0x0C, 1);      // wake up
+  sendAll(0x0A, bright);
+}
 
 // pixel (x, y) of the picture, for row r / column c of module m's LEDs, after MATRIX_ROTATE (quarter turns clockwise)
 static bool pixelFor(int m, int r, int c) {
@@ -122,24 +131,27 @@ static const uint8_t* glyph(char ch) {
 }
 
 // ---------------------------------------------------------------- faces (rows top to bottom, bit 7 = left)
+// One character throughout: the eyes are always 2x2 on rows 1-2 (columns 1-2 and 5-6), shut eyes a line on row 2,
+// wide eyes grow up into row 0, and the mouth sits on rows 4-6 (row 7: a big open mouth, or the listening bar).
 typedef uint8_t Face[8];
 static const Face SMILE     = {0b00000000, 0b01100110, 0b01100110, 0b00000000, 0b10000001, 0b01000010, 0b00111100, 0b00000000};   // a smile
 static const Face BLINK     = {0b00000000, 0b00000000, 0b01100110, 0b00000000, 0b10000001, 0b01000010, 0b00111100, 0b00000000};   // blinking
 static const Face GRIN      = {0b00000000, 0b01100110, 0b01100110, 0b00000000, 0b11111111, 0b01111110, 0b00111100, 0b00000000};   // a big grin: a light on
 static const Face CONTENT   = {0b00000000, 0b01000010, 0b10100101, 0b00000000, 0b10000001, 0b01000010, 0b00111100, 0b00000000};   // eyes shut happily (^ ^)
-static const Face EXCITED   = {0b01100110, 0b01100110, 0b01100110, 0b00000000, 0b11111111, 0b10000001, 0b01000010, 0b00111100};   // wide eyes, mouth wide open
+static const Face EXCITED   = {0b01100110, 0b01100110, 0b01100110, 0b00000000, 0b01111110, 0b01000010, 0b00111100, 0b00000000};   // wide eyes, mouth wide open
 static const Face COOL      = {0b00000000, 0b11111111, 0b11100111, 0b01100110, 0b00000000, 0b00000010, 0b00111100, 0b00000000};   // sunglasses and a smirk
 static const Face NEUTRAL   = {0b00000000, 0b01100110, 0b01100110, 0b00000000, 0b00000000, 0b01111110, 0b00000000, 0b00000000};   // a straight face
-static const Face SLEEPY    = {0b00000000, 0b00000000, 0b00000000, 0b00000000, 0b01100110, 0b00000000, 0b00011000, 0b00000000};   // asleep
-static const Face SNORE     = {0b00001111, 0b00000010, 0b00000100, 0b00001111, 0b01100110, 0b00011000, 0b00100100, 0b00011000};   // asleep, snoring (z)
+static const Face SLEEPY    = {0b00000000, 0b00000000, 0b01100110, 0b00000000, 0b00000000, 0b00011000, 0b00000000, 0b00000000};   // asleep
+static const Face SNORE     = {0b00000000, 0b00000000, 0b01100110, 0b00000000, 0b00011000, 0b00100100, 0b00011000, 0b00000000};   // asleep, breathing out
 static const Face SAD       = {0b00000000, 0b01100110, 0b01100110, 0b00000000, 0b00000000, 0b00111100, 0b01000010, 0b10000001};   // a frown
 static const Face SAD_TEAR  = {0b00000000, 0b01100110, 0b01100110, 0b01000000, 0b01000000, 0b00111100, 0b01000010, 0b10000001};   // a frown and a tear
 static const Face UNSURE    = {0b00000000, 0b01100110, 0b01100110, 0b00000000, 0b00000000, 0b00000110, 0b00111000, 0b01000000};   // a crooked mouth
-static const Face PUZZLED   = {0b00000110, 0b00000000, 0b01100110, 0b01100110, 0b00000000, 0b00110010, 0b01001100, 0b00000000};   // one brow up, a squiggly mouth
+static const Face PUZZLED   = {0b00000110, 0b01100110, 0b01100000, 0b00000000, 0b00000000, 0b00110010, 0b01001100, 0b00000000};   // one eye up, a squiggly mouth
 static const Face WINK      = {0b00000000, 0b01100000, 0b01100110, 0b00000000, 0b10000001, 0b01000010, 0b00111100, 0b00000000};   // a wink
-static const Face WOW_BIG   = {0b01100110, 0b01100110, 0b00000000, 0b00111100, 0b01000010, 0b00111100, 0b00000000, 0b00000000};   // listening: mouth open
-static const Face WOW_SM    = {0b01100110, 0b01100110, 0b00000000, 0b00011000, 0b00100100, 0b00011000, 0b00000000, 0b00000000};   // listening: mouth smaller
-static const Face WIDE      = {0b01100110, 0b01100110, 0b01100110, 0b00000000, 0b00000000, 0b00111100, 0b00000000, 0b00000000};   // listening, time nearly up
+static const Face WOW_BIG   = {0b00000000, 0b01100110, 0b01100110, 0b00000000, 0b00111100, 0b01000010, 0b00111100, 0b00000000};   // listening: mouth open
+static const Face WOW_SM    = {0b00000000, 0b01100110, 0b01100110, 0b00000000, 0b00011000, 0b00100100, 0b00011000, 0b00000000};   // listening: mouth smaller
+static const Face WIDE      = {0b01100110, 0b01100110, 0b01100110, 0b00000000, 0b00011000, 0b00100100, 0b00011000, 0b00000000};   // listening, time nearly up
+static const Face HEAR      = {0b00000000, 0b01100110, 0b01100110, 0b00000000, 0b00000000, 0b00111100, 0b00000000, 0b00000000};   // hearing a command: lips closed
 static const Face HEART    = {0b01100110,   // the mood light on: a heart that beats
                               0b11111111,
                               0b11111111,
@@ -151,7 +163,7 @@ static const Face HEART    = {0b01100110,   // the mood light on: a heart that b
 static const Face HEART_SM = {0b00000000, 0b00100100, 0b01111110, 0b01111110, 0b00111100, 0b00011000, 0b00000000, 0b00000000};
 static const Face PARTY_HAT = {0b00011000, 0b00111100, 0b01111110, 0b01000010, 0b00000000, 0b11111111, 0b01111110, 0b00111100};   // a party hat on a grin
 static const Face TONGUE    = {0b00000000, 0b01100000, 0b01100110, 0b00000000, 0b01111110, 0b00001100, 0b00001100, 0b00000000};   // a wink, the tongue out
-static const Face DIZZY     = {0b10100101, 0b01000010, 0b10100101, 0b00000000, 0b00011000, 0b00100100, 0b00011000, 0b00000000};   // X eyes and an o
+static const Face DIZZY     = {0b00000000, 0b10100101, 0b01000010, 0b10100101, 0b00000000, 0b00011000, 0b00100100, 0b00011000};   // X eyes and an o
 static const Face YAWN      = {0b00000000, 0b00000000, 0b01100110, 0b00000000, 0b00111100, 0b01000010, 0b01000010, 0b00111100};   // eyes shut, mouth wide open
 static const Face LOOK_L    = {0b00000000, 0b11001100, 0b11001100, 0b00000000, 0b10000001, 0b01000010, 0b00111100, 0b00000000};   // looking left
 static const Face LOOK_R    = {0b00000000, 0b00110011, 0b00110011, 0b00000000, 0b10000001, 0b01000010, 0b00111100, 0b00000000};   // looking right
@@ -218,6 +230,76 @@ enum Look : uint8_t { LOOK_LIGHT, LOOK_FAN, LOOK_MOOD, LOOK_OTHER, LOOK_LAMP, LO
 enum Anim : uint8_t { ANIM_NONE, ANIM_STEPS, ANIM_STRIP, ANIM_SPOT };
 enum Wifi : uint8_t { WIFI_JOINING, WIFI_OK, WIFI_OWN };
 
+
+// ---------------------------------------------------------------- narration, to check the animations without seeing them
+#ifndef MATRIX_LOG
+#define MATRIX_LOG true                  // every picture, scroll and resting state on the serial monitor ("[matrix] ...")
+#endif
+struct Named { const uint8_t* p; const char* name; };
+static const Named NAMES[] = {
+  {SMILE, "SMILE"},
+  {BLINK, "BLINK"},
+  {GRIN, "GRIN"},
+  {CONTENT, "CONTENT"},
+  {EXCITED, "EXCITED"},
+  {COOL, "COOL"},
+  {NEUTRAL, "NEUTRAL"},
+  {SLEEPY, "SLEEPY"},
+  {SNORE, "SNORE"},
+  {SAD, "SAD"},
+  {SAD_TEAR, "SAD_TEAR"},
+  {UNSURE, "UNSURE"},
+  {PUZZLED, "PUZZLED"},
+  {WINK, "WINK"},
+  {WOW_BIG, "WOW_BIG"},
+  {WOW_SM, "WOW_SM"},
+  {WIDE, "WIDE"},
+  {HEAR, "HEAR"},
+  {HEART, "HEART"},
+  {HEART_SM, "HEART_SM"},
+  {PARTY_HAT, "PARTY_HAT"},
+  {TONGUE, "TONGUE"},
+  {DIZZY, "DIZZY"},
+  {YAWN, "YAWN"},
+  {LOOK_L, "LOOK_L"},
+  {LOOK_R, "LOOK_R"},
+  {SUN_A, "SUN_A"},
+  {SUN_B, "SUN_B"},
+  {MOON_A, "MOON_A"},
+  {MOON_B, "MOON_B"},
+  {ICON_SOFA, "ICON_SOFA"},
+  {ICON_TABLE, "ICON_TABLE"},
+  {ICON_POT, "ICON_POT"},
+  {ICON_CAR, "ICON_CAR"},
+  {ICON_STAIRS, "ICON_STAIRS"},
+  {ICON_BED, "ICON_BED"},
+  {ICON_BATH, "ICON_BATH"},
+  {ICON_NOOK, "ICON_NOOK"},
+  {ICON_DOOR, "ICON_DOOR"},
+  {ICON_HOUSE, "ICON_HOUSE"},
+  {ICON_BULB_OFF, "ICON_BULB_OFF"},
+  {ICON_BULB_ON, "ICON_BULB_ON"},
+  {ICON_BULB_RAYS, "ICON_BULB_RAYS"},
+  {ICON_LAMP_OFF, "ICON_LAMP_OFF"},
+  {ICON_LAMP_ON, "ICON_LAMP_ON"},
+  {ICON_LAMP_ON2, "ICON_LAMP_ON2"},
+  {ICON_FAN_A, "ICON_FAN_A"},
+  {ICON_FAN_B, "ICON_FAN_B"},
+  {ICON_PLUG, "ICON_PLUG"},
+  {ICON_PLUG_ON, "ICON_PLUG_ON"},
+  {ICON_WIFI, "ICON_WIFI"},
+  {ICON_X, "ICON_X"},
+  {ICON_TICK, "ICON_TICK"},
+  {ICON_THERMO, "ICON_THERMO"},
+  {ICON_SNOW, "ICON_SNOW"}
+};
+static const char* nameOf(const uint8_t* p) {
+  if (!p) return "-";
+  for (const Named& n : NAMES) if (n.p == p) return n.name;
+  return "(a drawn picture)";
+}
+#define MLOG(...) do { if (MATRIX_LOG) Serial.printf("[matrix] " __VA_ARGS__); } while (0)
+
 // ---------------------------------------------------------------- what's on it
 enum Mode : uint8_t { IDLE, LISTEN, FACE, SCROLL, PARTY, GAUGE };
 static Mode mode = IDLE;
@@ -254,7 +336,9 @@ static uint32_t changeTimes[4] = {0};    // the four changes before this one, to
 static uint8_t changeIdx = 0;
 static bool listening = false, anyOn = false, speechOk = true, heardSinceWake = false;
 static uint8_t wifi = WIFI_JOINING;
-static uint32_t listenFrom = 0, listenMs = 6000;
+static uint32_t listenEnd = 0, listenMs = 6000;   // when the command time runs out, and how long it was
+static bool hearing = false;            // someone is saying a command: the time stops, it listens hard
+static uint32_t restFrom = 0;           // when it came back to rest: blinks and snores count from here
 static const uint8_t* laterFace = nullptr;   // shown, with its text, once it stops listening (or a scroll ends)
 static char later[48] = "";
 
@@ -278,6 +362,7 @@ static int textColumn(int i) {          // column i of the text, 6 columns per l
 }
 
 static void scroll(const char* msg) {
+  MLOG("scroll \"%s\"\n", msg);
   strlcpy(text, msg, sizeof text);
   textCols = strlen(text) * 6;
   scrollX = -W;                         // start just off the right edge
@@ -289,6 +374,8 @@ static void scroll(const char* msg) {
 // back to idle, listening or the party
 static void showFace(const uint8_t rows[8], uint32_t ms, const char* then = nullptr, const uint8_t* alt = nullptr,
                      uint16_t altMs = 220, bool bob = false) {
+  MLOG("face %s%s%s for %u ms%s%s%s\n", nameOf(rows), alt ? " / " : "", alt ? nameOf(alt) : "", (unsigned)ms,
+       bob ? ", bobbing" : "", then && then[0] ? ", then scroll: " : "", then && then[0] ? then : "");
   face = rows;
   face2 = alt;
   faceAltMs = altMs;
@@ -310,6 +397,7 @@ static void showPair(const uint8_t* first, uint32_t firstMs, const uint8_t* seco
   showFace(first, firstMs, nullptr, firstAlt, 250);
   firstAlt = nullptr;
   nextFace = second; nextFace2 = second2; nextMs = secondMs; nextAltMs = altMs; nextDim = dim;
+  MLOG("  ...then %s%s%s for %u ms%s\n", nameOf(second), second2 ? " / " : "", second2 ? nameOf(second2) : "", (unsigned)secondMs, dim ? ", dim" : "");
 }
 
 // the room, then an appliance drawn frame by frame (on: lighting up; off: going out, then dim and still)
@@ -339,6 +427,9 @@ static void backToRest() {
     return;
   }
   mode = listening ? LISTEN : party ? PARTY : IDLE;
+  restFrom = millis();
+  MLOG("rest: %s\n", mode == LISTEN ? "listening timer" : mode == PARTY ? "party" : wifi == WIFI_JOINING ? "Wi-Fi connecting animation"
+       : !speechOk ? "sad (no speech engine)" : wifi == WIFI_OWN ? "unsure (own network)" : anyOn ? "smile, blinking" : "sleepy/snoring");
   if (mode == PARTY) partyFrom = millis();   // the dance starts from the top, after "PARTY TIME" (or a change)
   brightness(mode == IDLE ? MATRIX_IDLE_BRIGHTNESS : MATRIX_BRIGHTNESS);
 }
@@ -377,10 +468,17 @@ static void drawParty(uint32_t now) {
 
 // the listening face, with the command time as a bar along the bottom row that runs out from the right
 static void drawListening(uint32_t now) {
-  uint32_t gone = now - listenFrom;
-  uint32_t left = gone >= listenMs ? 0 : listenMs - gone;
-  const uint8_t* f = left < 1500 ? WIDE : (now / 250) % 2 ? WOW_BIG : WOW_SM;   // eyes widen near the end
   Face rows;
+  if (hearing) {                                            // someone is talking: lips closed, a dot sweeps the bottom
+    memcpy(rows, HEAR, 8);
+    int k = (now / 90) % 14, x = k < 8 ? k : 14 - k;        // back and forth: 0..7..1
+    rows[7] = 0x80 >> x;
+    drawFace(rows);
+    return;
+  }
+  int32_t l = (int32_t)(listenEnd - now);
+  uint32_t left = l <= 0 ? 0 : (uint32_t)l > listenMs ? listenMs : (uint32_t)l;
+  const uint8_t* f = left < 1500 ? WIDE : (now / 250) % 2 ? WOW_BIG : WOW_SM;   // eyes widen near the end
   memcpy(rows, f, 8);
   int keep = (left * 8 + listenMs - 1) / listenMs;          // bar pixels still lit
   bool blinkOff = left < 1500 && (now / 150) % 2;
@@ -459,10 +557,8 @@ static void begin() {
   pinMode(MATRIX_CLK, OUTPUT);
   pinMode(MATRIX_CS, OUTPUT);
   digitalWrite(MATRIX_CS, HIGH);
-  sendAll(0x0F, 0);      // display test off
-  sendAll(0x09, 0);      // no BCD decoding: raw pixels
-  sendAll(0x0B, 7);      // all 8 rows
-  sendAll(0x0C, 1);      // wake up
+  bright = MATRIX_BRIGHTNESS;
+  setup();
   memset(fb, 0, W);
   dirty = true;
   flush();
@@ -487,14 +583,16 @@ static void setListening(bool on, uint32_t timeoutMs = 0, bool confused = false)
   listening = on;
   if (on) {
     if (!was) heardSinceWake = false;
-    listenFrom = millis();
     if (timeoutMs) listenMs = timeoutMs;
+    listenEnd = millis() + listenMs;
+    hearing = false;
     if (!was) {                          // called: a happy bounce, then the timer
       showFace(EXCITED, 700, nullptr, GRIN, 175, true);
       wobbleMs = 175;
     } else mode = LISTEN;
     brightness(MATRIX_BRIGHTNESS);
   } else if (was) {
+    hearing = false;
     if (confused) {                      // shakes its head, puzzled, then "?"
       showFace(UNSURE, 1400, "?", PUZZLED, 450, true);
       wobbleAmp = 2; wobbleMs = 110;
@@ -568,8 +666,14 @@ static void goodNight() { tell(MOON_A, "GOOD NIGHT", MOON_B, 1500, 400); }
 static void goodMorning() { tell(SUN_A, "GOOD MORNING", SUN_B, 1500, 300); }
 static void thanks() { tell(CONTENT, "ANYTIME", HEART, 1400, 350); }
 
-// a command was recognised: the command time starts again
-static void heard() { heardSinceWake = true; listenFrom = millis(); }
+// a command was recognised: the command time starts again (windowMs: how long it waits for another one)
+static void heard(uint32_t windowMs) { heardSinceWake = true; hearing = false; listenMs = windowMs; listenEnd = millis() + windowMs; }
+// from the voice task, every loop: someone is talking (the bar stops), and when the command time really ends
+static void setVoice(bool talking, uint32_t deadline) {
+  if (!listening) return;
+  hearing = talking;
+  if (deadline) listenEnd = deadline;
+}
 
 static void setAnyOn(bool on) { anyOn = on; }
 static void setSpeechOk(bool ok) { speechOk = ok; }
@@ -578,8 +682,9 @@ static void setWifi(uint8_t state, const char* ip) {   // the address is on the 
   (void)ip;
   if (state == wifi) return;
   wifi = state;
+  MLOG("Wi-Fi: %s\n", state == WIFI_JOINING ? "joining" : state == WIFI_OK ? "joined" : "couldn't join (own network)");
   if (state == WIFI_JOINING) { wifiNews = -1; return; }   // at rest, it shows the connecting animation
-  if (listening || (mode != IDLE && mode != PARTY)) wifiNews = state;   // after "HEY NOVA", the command or the intro
+  if (listening || (mode != IDLE && mode != PARTY)) { wifiNews = state; MLOG("  (the Wi-Fi news waits for the current picture or command)\n"); }
   else showWifi(state);
 }
 
@@ -637,6 +742,8 @@ static void loop() {
   uint32_t now = millis();
   if (now - lastStep < 30) return;
   lastStep = now;
+  static uint32_t lastSetup = 0;
+  if (now - lastSetup >= 1000) { lastSetup = now; setup(); dirty = true; }   // heal a scrambled chip
   switch (mode) {
     case FACE: {
       uint32_t t = now - faceFrom;                // frames count from when it came up, so each starts on its first
@@ -695,10 +802,13 @@ static void loop() {
         drawFace(f);
         break;
       }
-      if (!speechOk) drawFace(now % 3000 < 900 ? SAD_TEAR : SAD);
-      else if (wifi == WIFI_OWN) drawFace(now % 5000 < 150 ? BLINK : UNSURE);
-      else if (anyOn) drawFace(now % 4000 < 150 ? BLINK : SMILE);   // blinks every 4 s
-      else drawFace(now % 3000 < 1500 ? SLEEPY : SNORE);
+      {
+        uint32_t r = now - restFrom;
+        if (!speechOk) drawFace(r % 3000 >= 2100 ? SAD_TEAR : SAD);
+        else if (wifi == WIFI_OWN) drawFace(r % 5000 >= 4850 ? BLINK : UNSURE);
+        else if (anyOn) drawFace(r % 4000 >= 3850 ? BLINK : SMILE);   // blinks every 4 s
+        else drawFace(r % 3000 < 1500 ? SLEEPY : SNORE);              // breathing in, out
+      }
       break;
   }
   flush();

@@ -110,10 +110,13 @@ static const uint8_t ADDABLE_PINS[] = { 4, 5, 6, 7, 9, 10, 15, 16, 17, 18 };   /
 #define BUZZER_PIN   47
 #define BUZZER_ON    true                // false: silent
 
-// Still free: none (41 is the DHT22). Drop an output above you haven't wired to free its pin for the app.
+// Still free: none (41 is the DHT11). Drop an output above you haven't wired to free its pin for the app.
 
 // ----------------------------------------------------------------- sensors (optional; see sensors.h for the wiring)
-#define DHT_PIN          41              // DHT22 data; -1: none. "Hey Nova, what's the temperature"
+#define DHT_PIN          41              // DHT11/DHT22 data; -1: none. "Hey Nova, what's the temperature"
+#define SENSOR_ROOM      "living"        // the room the DHT sits in (living, dining, kitchen, garage, hall, bed1-3, bath):
+                                         // the app shows its temperature there
+#define DHT_TYPE         11              // 11: DHT11 (blue, whole degrees), 22: DHT22 / AM2302 (white, 0.1 degree)
 #define BH1750_SDA       39              // BH1750 light sensor (lux) on I2C; -1: none. Was the nook strip's pin
 #define BH1750_SCL       48              // ... was the reading lights' pin (both are "not wired" now: app-only)
 #define THEME_DARK_BELOW_LUX   30        // the app goes dark below this many lux in the room ...
@@ -122,7 +125,13 @@ static const uint8_t ADDABLE_PINS[] = { 4, 5, 6, 7, 9, 10, 15, 16, 17, 18 };   /
                                          // the lighting level of the house
 
 // ----------------------------------------------------------------- voice
-#define VOICE_LUGANDA  true            // the Luganda commands (IEEE/tools/luganda/phrases.txt → luganda.h)
-#define VOICE_ENGLISH  false           // the English ones too ("turn on the kitchen light", party, questions...)
+// Which commands the board knows. Default: Luganda. A build can choose instead (CMakeLists.txt):
+//   idf.py -B build-english -DVOICE=english build      (or luganda, or both)
+#ifndef VOICE_LUGANDA
+#define VOICE_LUGANDA  1               // the Luganda commands (IEEE/tools/luganda/phrases.txt → luganda.h)
+#endif
+#ifndef VOICE_ENGLISH
+#define VOICE_ENGLISH  0               // the English ones ("turn on the kitchen light", party, questions...)
+#endif
 #define WAKE_WORD "Hey Nova"             // set by CONFIG_SR_WN_WN10_HEYNOVA in sdkconfig.defaults
 #define TELEMETRY_MS 2000

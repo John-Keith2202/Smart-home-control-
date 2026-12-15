@@ -126,6 +126,7 @@ const FIXED = {   // what runCommand() / drainEvents() do with each command, and
   CMD_PARTY_ON: { does: 'fun', reply: true }, CMD_PARTY_OFF: { does: 'fun', reply: true },
   CMD_GOOD_MORNING: { does: 'fun', reply: true }, CMD_THANKS: { does: 'fun', reply: true },
   CMD_TEMPERATURE: { does: 'ask', reply: true }, CMD_BRIGHTNESS: { does: 'ask', reply: true },
+  CMD_CONNECT: { does: 'ask', reply: true },          // joins the Wi-Fi again, then the matrix shows the address
 };
 for (const f of fixed) {
   const e = FIXED[f.cmd];
