@@ -10,6 +10,7 @@
 #define BOARD_NAME  "IEEE Group 1 PCB"
 #define AP_SSID     "HomeNode-Setup"     // own network if the Wi-Fi can't be joined; the app is at http://192.168.4.1
 #define WIFI_CONNECT_TIMEOUT_MS 15000
+#define WIFI_RETRY_MS 30000              // on its own network, it tries the Wi-Fi again this often
 
 // ----------------------------------------------------------------- the PCB (same pins as voice_light)
 #define PIN_I2S_SCK  38   // INMP441 SCK (J3 pin 5)
@@ -21,6 +22,15 @@
 
 #define PWM_FREQ_HZ  5000
 #define PWM_BITS     8
+
+// Curtains ("Curtains" added from the app, on a free pin): a hobby servo (SG90, MG996R...) pulls them. Signal wire
+// on the pin, power from a separate 5 V supply (not the 3.3 V pin: a servo's start-up current resets the board),
+// all grounds together. Off = closed, on = open; it turns between the two pulse widths in CURTAIN_TRAVEL_MS, as long
+// as the app's animation takes. A positional (0-180 degree) servo; swap the two pulses if it turns the wrong way.
+#define CURTAIN_PULSE_CLOSED_US 500    // 0 degrees
+#define CURTAIN_PULSE_OPEN_US   2500   // 180 degrees
+#define CURTAIN_TRAVEL_MS       2400
+#define CURTAIN_HOLD            false  // true: keep pulsing at rest (holds against a pull); false: let go (no buzz)
 
 // ----------------------------------------------------------------- outputs
 // Only GPIO 8 (the relay) is wired on the PCB. The others are free pads on the ESP32-S3 module: solder a

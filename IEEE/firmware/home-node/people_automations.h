@@ -11,6 +11,12 @@
   Automations: up to 8 rules, kept in flash and run here, so they work with every phone off.
     every day at HH:MM (node's local time)       -> output on/off
     when the temperature goes above/below N °C    -> output on/off   (boards with a sensor; 0.5 °C hysteresis)
+    when the humidity goes above/below N %        -> output on/off   (PA_ENV_SENSORS; 3 % hysteresis, 10 s steady)
+    when the light goes above/below N lux         -> output on/off   (PA_ENV_SENSORS; 10 % hysteresis, 5 s steady)
+    keep N lux                                    -> a light         (PA_ENV_SENSORS) a dimmer is turned up and down
+                                                     until the room reads N lux; a plain light goes on below N and off
+                                                     once daylight alone would give N. Someone switching it themselves
+                                                     takes over for 30 minutes.
   Each remembers the name of whoever added it.
 
   The sketch must have `AsyncWebSocket ws` before including this, and define these four (anywhere after):
@@ -24,6 +30,25 @@ static bool autoHasTemperature();
 static float autoTemperature();                                    // NAN when there's no good reading
 static const char *autoOutputName(const char *id);                 // nullptr: no such output
 static void autoSwitch(const char *output, bool on, uint16_t rule);  // from loop(); the change says by "automation", rule "a<rule>"
+
+// A board with a humidity reading and a light sensor (BH1750) defines PA_ENV_SENSORS before including this, and these:
+#ifdef PA_ENV_SENSORS
+static bool autoHasHumidity();
+static float autoHumidity();                                       // % RH, NAN when there's no good reading
+static bool autoHasLux();
+static float autoLux();                                            // lux, NAN when there's no good reading
+static int autoLevelOf(const char *id);                            // a dimmer's level 0-100 while on, 0 off; -1: not a dimmer
+static bool autoIsOn(const char *id);
+static void autoSetLevel(const char *output, int level, uint16_t rule);   // a dimmer: level 0 = off
+#else
+static bool autoHasHumidity() { return false; }
+static float autoHumidity() { return NAN; }
+static bool autoHasLux() { return false; }
+static float autoLux() { return NAN; }
+static int autoLevelOf(const char *) { return -1; }
+static bool autoIsOn(const char *) { return false; }
+static void autoSetLevel(const char *output, int level, uint16_t rule) { autoSwitch(output, level > 0, rule); }
+#endif
 
 /*
   ...and call:
@@ -66,16 +91,25 @@ struct Person {
   char name[49], device[25], key[33];
   uint32_t sinceMs, seenMs, heardMs;
 };
-enum WhenKind : uint8_t { WHEN_AT, WHEN_ABOVE, WHEN_BELOW };
+// (the numbers are kept in flash: add new ones at the end)
+enum WhenKind : uint8_t { WHEN_AT, WHEN_ABOVE, WHEN_BELOW, WHEN_HUM_ABOVE, WHEN_HUM_BELOW, WHEN_LUX_ABOVE, WHEN_LUX_BELOW, WHEN_KEEP_LUX };
+static bool whenHum(uint8_t w) { return w == WHEN_HUM_ABOVE || w == WHEN_HUM_BELOW; }
+static bool whenLux(uint8_t w) { return w == WHEN_LUX_ABOVE || w == WHEN_LUX_BELOW || w == WHEN_KEEP_LUX; }
+static bool whenAbove(uint8_t w) { return w == WHEN_ABOVE || w == WHEN_HUM_ABOVE || w == WHEN_LUX_ABOVE; }
 struct Rule {
   bool used, on, enabled, armed;
   uint16_t id;
   uint8_t when;
   uint16_t atMin;                                  // WHEN_AT: minutes after midnight
-  float temp;                                      // WHEN_ABOVE / WHEN_BELOW
+  float temp;                                      // the other kinds: the °C, % or lux it's about
   char name[81], output[16], by[49];
   uint32_t createdEpoch, createdMs, lastRunEpoch, lastRunMs;
   int32_t lastKey;                                 // WHEN_AT: day*1440 + minute it last ran, so it runs once
+  // while running (not kept in flash)
+  uint8_t steady;                                  // seconds the reading has been past the line
+  int8_t lastLevel;                                // WHEN_KEEP_LUX: what it last set (0 off, 100 a plain light on); -1 nothing
+  uint32_t lastAdjust, overrideUntil, measureAt;   // ms
+  float baseLux, contrib;                          // a plain light: the lux before it went on, and what it adds
 };
 struct Change { char op[8]; uint16_t id; char by[49]; char name[81]; int8_t enabled; };
 
@@ -179,7 +213,7 @@ static void loadRules() {
     if (k >= MAX_RULES) break;
     Rule &r = rules[k++];
     r = Rule{};
-    r.used = true; r.armed = true; r.lastKey = -1;
+    r.used = true; r.armed = true; r.lastKey = -1; r.lastLevel = -1; r.contrib = NAN;
     r.id = o["i"] | 0; r.when = o["w"] | 0; r.atMin = o["m"] | 0; r.temp = o["t"] | 0.0f;
     r.on = o["on"] | false; r.enabled = o["e"] | true;
     strlcpy(r.name, o["n"] | "", sizeof r.name);
@@ -220,8 +254,11 @@ static void writeRule(JsonObject o, const Rule &r) {
   char id[8]; snprintf(id, sizeof id, "a%u", r.id);
   o["id"] = id; o["name"] = r.name;
   JsonObject w = o["when"].to<JsonObject>();
+  static const char *const KEY[] = {"at", "above_c", "below_c", "above_pct", "below_pct", "above_lux", "below_lux", "keep_lux"};
   if (r.when == WHEN_AT) { char hm[8]; snprintf(hm, sizeof hm, "%02u:%02u", r.atMin / 60, r.atMin % 60); w["at"] = hm; }
-  else w[r.when == WHEN_ABOVE ? "above_c" : "below_c"] = r.temp;
+  else if (r.when <= WHEN_KEEP_LUX) w[KEY[r.when]] = r.temp;
+  if (r.when == WHEN_KEEP_LUX && r.overrideUntil && (int32_t)(r.overrideUntil - millis()) > 0)
+    o["taken_over_s"] = (r.overrideUntil - millis()) / 1000;      // someone switched the light: it waits this long
   JsonObject t = o["then"].to<JsonObject>();
   t["output"] = r.output; t["on"] = r.on;
   o["enabled"] = r.enabled; o["by"] = r.by;
@@ -318,19 +355,31 @@ static void automation(uint32_t cid, JsonVariantConst m, JsonObject ack) {
       float v = above ? w["above_c"].as<float>() : w["below_c"].as<float>();
       if (v < 0 || v > 50) { ack["ok"] = false; ack["error"] = "Temperature must be 0-50 °C"; return; }
       r.when = above ? WHEN_ABOVE : WHEN_BELOW; r.temp = roundf(v * 2) / 2;
-    } else { ack["ok"] = false; ack["error"] = "Say when: a time (\"at\") or a temperature (\"above_c\" / \"below_c\")"; return; }
+    } else if (w["above_pct"].is<float>() || w["below_pct"].is<float>()) {
+      if (!autoHasHumidity()) { ack["ok"] = false; ack["error"] = "This board has no humidity sensor"; return; }
+      bool above = w["above_pct"].is<float>();
+      float v = above ? w["above_pct"].as<float>() : w["below_pct"].as<float>();
+      if (v < 0 || v > 100) { ack["ok"] = false; ack["error"] = "Humidity must be 0-100 %"; return; }
+      r.when = above ? WHEN_HUM_ABOVE : WHEN_HUM_BELOW; r.temp = roundf(v);
+    } else if (w["above_lux"].is<float>() || w["below_lux"].is<float>() || w["keep_lux"].is<float>()) {
+      if (!autoHasLux()) { ack["ok"] = false; ack["error"] = "This board has no light sensor (BH1750)"; return; }
+      bool keep = w["keep_lux"].is<float>(), above = w["above_lux"].is<float>();
+      float v = keep ? w["keep_lux"].as<float>() : above ? w["above_lux"].as<float>() : w["below_lux"].as<float>();
+      if (keep ? (v < 5 || v > 2000) : (v < 0 || v > 65000)) { ack["ok"] = false; ack["error"] = keep ? "The light level to keep must be 5-2000 lux" : "Light must be 0-65000 lux"; return; }
+      r.when = keep ? WHEN_KEEP_LUX : above ? WHEN_LUX_ABOVE : WHEN_LUX_BELOW; r.temp = roundf(v);
+    } else { ack["ok"] = false; ack["error"] = "Say when: a time (\"at\"), a temperature (\"above_c\" / \"below_c\"), humidity (\"above_pct\" / \"below_pct\") or light (\"above_lux\" / \"below_lux\" / \"keep_lux\")"; return; }
 
     const char *out = t["output"] | "";
     const char *outName = autoOutputName(out);
     if (!outName) { ack["ok"] = false; ack["error"] = String("no output \"") + out + "\""; return; }
-    if (!t["on"].is<bool>()) { ack["ok"] = false; ack["error"] = "Say whether to switch it on or off"; return; }
+    if (r.when != WHEN_KEEP_LUX && !t["on"].is<bool>()) { ack["ok"] = false; ack["error"] = "Say whether to switch it on or off"; return; }
 
     Rule *slot = nullptr;
     for (auto &x : rules) if (!x.used) { slot = &x; break; }
     if (!slot) { ack["ok"] = false; ack["error"] = "The node holds 8 automations; remove one first"; return; }
 
-    r.used = true; r.enabled = true; r.armed = true; r.lastKey = -1;
-    r.on = t["on"].as<bool>();
+    r.used = true; r.enabled = true; r.armed = true; r.lastKey = -1; r.lastLevel = -1; r.contrib = NAN;
+    r.on = r.when == WHEN_KEEP_LUX ? true : t["on"].as<bool>();
     r.id = ++ruleSeq;
     strlcpy(r.output, out, sizeof r.output);
     strlcpy(r.by, by, sizeof r.by);
@@ -338,8 +387,11 @@ static void automation(uint32_t cid, JsonVariantConst m, JsonObject ack) {
     if (!*r.name) {
       char when[24];
       if (r.when == WHEN_AT) snprintf(when, sizeof when, "at %02u:%02u", r.atMin / 60, r.atMin % 60);
+      else if (whenHum(r.when)) snprintf(when, sizeof when, "%s %.0f %% humidity", whenAbove(r.when) ? "above" : "below", r.temp);
+      else if (whenLux(r.when)) snprintf(when, sizeof when, "%s %.0f lux", whenAbove(r.when) ? "above" : "below", r.temp);
       else snprintf(when, sizeof when, "%s %.1f °C", r.when == WHEN_ABOVE ? "above" : "below", r.temp);
-      snprintf(r.name, sizeof r.name, "%s %s %s", outName, r.on ? "on" : "off", when);
+      if (r.when == WHEN_KEEP_LUX) snprintf(r.name, sizeof r.name, "%s keeps %.0f lux", outName, r.temp);
+      else snprintf(r.name, sizeof r.name, "%s %s %s", outName, r.on ? "on" : "off", when);
     }
     r.createdEpoch = nowEpoch(); r.createdMs = millis();
     *slot = r;
@@ -364,7 +416,7 @@ static void automation(uint32_t cid, JsonVariantConst m, JsonObject ack) {
   } else if (!strcmp(op, "enable")) {
     if (!m["enabled"].is<bool>()) { ack["ok"] = false; ack["error"] = "send \"enabled\": true or false"; return; }
     r->enabled = m["enabled"].as<bool>();
-    if (r->enabled) r->armed = true;
+    if (r->enabled) { r->armed = true; r->steady = 0; r->overrideUntil = 0; r->lastLevel = -1; }
     rulesDirty = true;
     queueChange("enable", r->id, by, "", r->enabled);
     recordAutomation(who, "enable", r->name, r->enabled);
@@ -453,36 +505,114 @@ static void loop() {
 
   if (now - lastTick >= 1000) {
     lastTick = now;
-    struct { char output[16]; bool on; uint16_t id; } fire[MAX_RULES];
+    struct { char output[16]; bool on; int level; bool quiet; uint16_t id; } fire[MAX_RULES];
     int fires = 0;
     uint32_t silent[MAX_PEOPLE];
     int silentCount = 0;
+    // the lights the "keep N lux" rules look after, as they are now: read before taking the lock, since the
+    // board's own lock is always taken first
+    struct { char output[16]; bool on; int level; } seen[MAX_RULES];
+    int seenCount = 0;
+    {
+      char ids[MAX_RULES][16];
+      {
+        Lock l;
+        for (auto &r : rules) if (r.used && r.enabled && r.when == WHEN_KEEP_LUX) strlcpy(ids[seenCount++], r.output, 16);
+      }
+      for (int i = 0; i < seenCount; i++) {
+        strlcpy(seen[i].output, ids[i], 16);
+        seen[i].on = autoIsOn(ids[i]);
+        seen[i].level = autoLevelOf(ids[i]);
+      }
+    }
     {
       Lock l;
       // run the rules
       struct tm lt;
       bool timeOk = false;
       if (clockSynced()) { time_t t = time(nullptr); localtime_r(&t, &lt); timeOk = true; }
-      float temp = autoTemperature();
+      float temp = autoTemperature(), hum = autoHumidity(), lux = autoLux();
       for (auto &r : rules) {
         if (!r.used || !r.enabled) continue;
-        bool go = false;
+        bool go = false, quiet = false;
+        int level = -1;
         if (r.when == WHEN_AT) {
           if (!timeOk) continue;
           int minute = lt.tm_hour * 60 + lt.tm_min, key = lt.tm_yday * 1440 + minute;
           if (minute == r.atMin && r.lastKey != key) { r.lastKey = key; go = true; }
-        } else if (!isnan(temp)) {
-          bool above = r.when == WHEN_ABOVE;
-          bool past = above ? temp > r.temp : temp < r.temp;
-          bool back = above ? temp < r.temp - 0.5f : temp > r.temp + 0.5f;
-          if (past && r.armed) { r.armed = false; go = true; }
-          else if (back) r.armed = true;
+        } else if (r.when == WHEN_KEEP_LUX) {
+          if (isnan(lux)) continue;
+          int k = 0;
+          while (k < seenCount && strcmp(seen[k].output, r.output)) k++;
+          if (k == seenCount) continue;
+          bool dim = seen[k].level >= 0;
+          int cur = dim ? (seen[k].on ? seen[k].level : 0) : (seen[k].on ? 100 : 0);
+          // someone switched it themselves: they're in charge for a while
+          if (r.lastLevel >= 0 && cur != r.lastLevel) {
+            r.overrideUntil = (now + 30UL * 60 * 1000) | 1; r.lastLevel = -1; r.steady = 0;
+            queueChange("taken", r.id);
+            Serial.printf("[auto] %s: switched by hand, so it waits 30 minutes\n", r.name);
+          }
+          if (r.overrideUntil) {
+            if ((int32_t)(now - r.overrideUntil) < 0) continue;
+            r.overrideUntil = 0;
+            queueChange("resumed", r.id);
+          }
+          float target = r.temp;
+          if (dim) {
+            // a dimmer: a step up or down every 2 s, bigger the further off it is, until it's within 8 %
+            if (r.lastLevel < 0) r.lastLevel = cur;
+            if (now - r.lastAdjust < 2000) continue;
+            float err = target - lux;
+            if (fabsf(err) <= fmaxf(3, target * 0.08f)) continue;
+            int step = (int)lroundf(err / target * 30);
+            step = step > 12 ? 12 : step < -12 ? -12 : step ? step : (err > 0 ? 1 : -1);
+            int nl = cur + step;
+            nl = nl > 100 ? 100 : nl < 0 ? 0 : nl;
+            if (cur == 0 && err > 0 && nl < 15) nl = 15;    // from off: start where it gives some light
+            if (err < 0 && nl < 8) nl = 0;                  // too bright at the bottom: off
+            if (nl == cur) continue;
+            level = nl; r.lastAdjust = now;
+            quiet = cur > 0 && nl > 0;                      // a nudge, not news: only on and off are announced
+          } else {
+            // a plain light: on when it's dark for 5 s; off when daylight alone would do, for 10 s. What the light
+            // itself adds is measured 3 s after it goes on
+            if (r.lastLevel < 0) r.lastLevel = cur;
+            if (cur == 0) {
+              r.steady = lux < target * 0.9f ? (r.steady < 255 ? r.steady + 1 : 255) : 0;
+              if (r.steady >= 5) { level = 100; r.baseLux = lux; r.measureAt = (now + 3000) | 1; r.contrib = NAN; }
+            } else {
+              if (r.measureAt && (int32_t)(now - r.measureAt) >= 0) { r.contrib = fmaxf(0, lux - r.baseLux); r.measureAt = 0; }
+              bool bright = r.measureAt ? false : isnan(r.contrib) ? lux > target * 3 : lux - r.contrib > target * 1.15f;
+              r.steady = bright ? (r.steady < 255 ? r.steady + 1 : 255) : 0;
+              if (r.steady >= 10) level = 0;
+            }
+          }
+          if (level >= 0) { r.steady = 0; r.lastLevel = level; go = true; }
+        } else {
+          // above / below a temperature, humidity or light level: once as it crosses, again after it came back
+          // past the line by the margin; humidity and light must stay past it a moment (a shadow, a kettle)
+          float v = whenHum(r.when) ? hum : whenLux(r.when) ? lux : temp;
+          if (isnan(v)) continue;
+          bool above = whenAbove(r.when);
+          float band = whenHum(r.when) ? 3 : whenLux(r.when) ? fmaxf(5, r.temp * 0.1f) : 0.5f;
+          uint8_t need = whenHum(r.when) ? 10 : whenLux(r.when) ? 5 : 0;
+          bool past = above ? v > r.temp : v < r.temp;
+          bool back = above ? v < r.temp - band : v > r.temp + band;
+          if (past && r.armed) {
+            if (r.steady < 255) r.steady++;
+            if (r.steady > need) { r.armed = false; r.steady = 0; go = true; }
+          } else {
+            r.steady = 0;
+            if (back) r.armed = true;
+          }
         }
         if (go) {
           r.lastRunEpoch = nowEpoch(); r.lastRunMs = millis() | 1;
           strlcpy(fire[fires].output, r.output, sizeof fire[fires].output);
-          fire[fires].on = r.on; fire[fires].id = r.id; fires++;
-          Serial.printf("[auto] ran: %s\n", r.name);
+          fire[fires].on = level >= 0 ? level > 0 : r.on; fire[fires].level = level; fire[fires].quiet = quiet;
+          fire[fires].id = r.id; fires++;
+          if (!quiet) Serial.printf("[auto] ran: %s%s\n", r.name, level > 0 && level < 100 ? " (dimmed)" : "");
         }
       }
       // phones that went quiet (asleep, out of Wi-Fi) without closing
@@ -492,7 +622,9 @@ static void loop() {
       if (tzDirty) { tzDirty = false; store.putInt("tz", tzMin); }
     }
     for (int i = 0; i < fires; i++) {
-      autoSwitch(fire[i].output, fire[i].on, fire[i].id);
+      if (fire[i].level >= 0) autoSetLevel(fire[i].output, fire[i].level, fire[i].id);
+      else autoSwitch(fire[i].output, fire[i].on, fire[i].id);
+      if (fire[i].quiet) continue;
       Lock l;
       queueChange("ran", fire[i].id);
     }

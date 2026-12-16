@@ -21,10 +21,10 @@
 (() => {
   'use strict';
   const { C, P, n3, pts, box, DEFS, mix, hull } = Iso;
-  const { ROOMS, H, deviceOf, fixture } = Rooms;
+  const { ROOMS, H, deviceOf, fixture, opens } = Rooms;
 
   let host = null, svg = null, opts = {}, room = ROOMS.living, builtFor = '', outputs = [];
-  let lit = 0, light = { day: 0, golden: 0, sun: { strength: 0, tan: 1, drift: 0 } }, paintedDay = -1;
+  let lit = 0, shut = 0, sunShut = 0, shadedShut = -1, light = { day: 0, golden: 0, sun: { strength: 0, tan: 1, drift: 0 } }, paintedDay = -1;
 
   // which room an output is in: its own, or the living room when it has none (or one this house doesn't have)
   const roomOf = (o) => (o.room === 'outside' ? 'outside' : ROOMS[o.room] && !ROOMS[o.room].passive ? o.room : 'living');
@@ -62,6 +62,7 @@
       <g class="room">${shellWalls}${r.shell(ctx)}</g>
       <g class="sunlight">${r.sun ? '<polygon class="shaft" clip-path="url(#hn-inside)"/><polygon class="beam" clip-path="url(#hn-floor)" filter="url(#hn-sunsoft)"/>' : ''}</g>
       <g class="washes"></g>
+      <g class="backs room"></g>
       <g class="room">${r.furniture(ctx)}</g>
       <g class="pools"></g>
       <g class="devices"></g>
@@ -114,6 +115,9 @@
         const g = svg.querySelector(`.slot[data-slot="${name}"]`);
         if (g) g.insertAdjacentHTML('beforeend', `<g class="wash" data-light="${o.id}">${part}</g>`);
       }
+      // what hangs behind the furniture (curtains): drawn under it, switched with the device
+      svg.querySelector('.backs').innerHTML = known.map(({ o, d }) => (d.back ? `<g class="dev-back" data-id="${o.id}">${d.back}</g>` : '')).join('');
+      svg.querySelectorAll('.dev-back').forEach((g) => g.addEventListener('click', () => { if (!placing) opts.onToggle && opts.onToggle(g.dataset.id); }));
       svg.querySelector('.devices').innerHTML = known.map(({ o, d }) => `
         <g class="dev" data-id="${o.id}" tabindex="0" role="button">
           ${d.body}
@@ -136,7 +140,7 @@
         for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) g.addEventListener(ev, () => clearTimeout(timer));
       });
     }
-    lit = 0;
+    lit = 0; shut = 0; sunShut = 0;
     for (const { o, def } of known) {
       const g = svg.querySelector(`.dev[data-id="${o.id}"]`);
       const level = o.kind === 'dimmer' || o.kind === 'rgb' ? (o.level ?? 100) / 100 : 1;
@@ -146,13 +150,17 @@
       if (on && def.light) lit += (def.weight ?? 1) * level;
       g.dataset.on = String(on);
       g.style.setProperty('--level', String(strength));
+      svg.querySelectorAll(`.dev-back[data-id="${o.id}"]`).forEach((b) => { b.dataset.on = String(on); });
+      if (def.curtains && !on) shut = 1;                 // curtains drawn: the daylight stays outside
+      if (def.blocksSun && !on) sunShut = 1;             // ...and the sun on the floor goes
       g.classList.toggle('is-light', !!def.light);
-      const word = o.id === 'garage_door' ? (on ? 'open' : 'closed') : on ? 'on' : 'off';
-      const next = o.id === 'garage_door' ? (on ? 'close' : 'open') : `switch ${on ? 'off' : 'on'}`;
+      const op = opens(o, room);
+      const word = op ? (on ? 'open' : 'closed') : on ? 'on' : 'off';
+      const next = op ? (on ? 'close' : 'open') : `switch ${on ? 'off' : 'on'}`;
       g.setAttribute('aria-label', `${o.name}, ${word}. Press to ${next}.${opts.canHold?.(o.id) ? ' Delete removes it.' : ''}`);
       svg.querySelectorAll(`.wash[data-light="${o.id}"]`).forEach((w) => { w.style.opacity = String(strength); w.dataset.on = String(on); });
     }
-    shade();
+    paint();
   }
 
   function setDaylight(info) {
@@ -160,10 +168,18 @@
     if (svg) paint();
   }
 
-  // a room is dark only when it is night outside and no light in it is on
+  // a room is dark only when it is night outside, or its curtains are drawn, and no light in it is on
   function shade() {
-    const b = (1 - 0.4 * (1 - light.day) * (1 - Math.min(1, lit))).toFixed(3);
-    svg.querySelectorAll('.room').forEach((r) => { r.style.filter = `brightness(${b})`; });
+    const day = light.day * (1 - 0.85 * shut);
+    const b = (1 - 0.4 * (1 - day) * (1 - Math.min(1, lit))).toFixed(3);
+    // curtains moving: the room darkens (or brightens) as slowly as they draw (css: .cur-panel)
+    const slow = shut !== shadedShut && light.day > 0.05;
+    shadedShut = shut;
+    svg.querySelectorAll('.room').forEach((r) => {
+      if (slow) r.style.transition = 'filter 2400ms cubic-bezier(0.5, 0, 0.3, 1)';
+      else if (r.style.filter !== `brightness(${b})`) r.style.transition = '';
+      r.style.filter = `brightness(${b})`;
+    });
   }
 
   function paint() {
@@ -177,7 +193,8 @@
     // sunlight through a window in the left wall: each corner of it, followed along the sun to the floor
     const s = light.sun, beam = svg.querySelector('.beam'), shaft = svg.querySelector('.shaft');
     if (beam && shaft) {
-      if (s.strength > 0.01) {
+      const strength = s.strength * (1 - 0.9 * sunShut);  // closed curtains let only a glow through
+      if (strength > 0.01) {
         const toFloor = (y, z) => { const t = z / s.tan; return P(t, y + s.drift * t, 0); };
         const { y0, y1, z0, z1 } = room.sun;
         const floor = [toFloor(y0, z0), toFloor(y1, z0), toFloor(y1, z1), toFloor(y0, z1)];
@@ -186,8 +203,8 @@
         beam.setAttribute('points', pts(...floor));
         shaft.setAttribute('points', pts(...hull([...win, ...floor])));
         beam.style.fill = shaft.style.fill = color;
-        beam.style.opacity = (0.6 * s.strength).toFixed(3);
-        shaft.style.opacity = (0.1 * s.strength).toFixed(3);
+        beam.style.opacity = (0.6 * strength).toFixed(3);
+        shaft.style.opacity = (0.1 * strength).toFixed(3);
       } else {
         beam.style.opacity = shaft.style.opacity = '0';
       }
@@ -204,7 +221,7 @@
     const { type, x, y } = placing, ctx = { house: false, H };
     const d = fixture({ id: 'ghost', fixture: { type, x, y } }, room)?.draw(ctx);
     const [mx, my] = P(x, y);
-    g.innerHTML = `<ellipse class="ghost-spot" cx="${n3(mx)}" cy="${n3(my)}" rx="${n3(0.55 * C * 1.15)}" ry="0.32"/>${d ? `<g class="ghost-light">${d.pool || ''}${d.wash || ''}</g>${d.body}` : ''}`;
+    g.innerHTML = `<ellipse class="ghost-spot" cx="${n3(mx)}" cy="${n3(my)}" rx="${n3(0.55 * C * 1.15)}" ry="0.32"/>${d ? `<g class="ghost-light">${d.pool || ''}${d.wash || ''}</g>${d.back || ''}${d.body || ''}` : ''}`;
   }
   function toFloor(e) {
     const m = svg.getScreenCTM();

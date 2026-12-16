@@ -220,7 +220,7 @@
   function update(list) {
     outputs = list || [];
     if (!svg) return;
-    const lit = {}, on = {}, count = {};
+    const lit = {}, on = {}, count = {}, shut = {};
     drawAdded();
     for (const o of outputs) {
       const id = roomOf(o), r = ROOMS[id], def = deviceOf(o, r);
@@ -229,6 +229,7 @@
       count[id] = (count[id] || 0) + 1;
       if (isOn) on[id] = (on[id] || 0) + 1;
       if (isOn && def?.light) lit[id] = (lit[id] || 0) + (def.weight ?? 1) * level;
+      if (def?.curtains && !isOn) shut[id] = 1;            // its curtains are drawn: dark inside, as at night
       svg.querySelectorAll(`.h-room[data-room="${id}"] [data-light="${o.id}"]`).forEach((g) => { g.style.opacity = isOn ? String(0.35 + 0.65 * level) : '0'; g.dataset.on = String(isOn); });
       svg.querySelectorAll(`.h-room[data-room="${id}"] .dev[data-id="${o.id}"], .x-outside .dev[data-id="${o.id}"]`).forEach((g) => { g.dataset.on = String(isOn); });
     }
@@ -237,7 +238,7 @@
     svg.querySelectorAll('.x-glow, .x-spill').forEach((g) => { const l = lit[g.dataset.room] || 0; g.style.opacity = (l ? Math.min(1, 0.5 + l) * night : 0).toFixed(3); });   // a dimmed lamp still shows
     svg.style.setProperty('--day', String(light.day ?? 0));
     for (const g of svg.querySelectorAll('.h-room')) {
-      const id = g.dataset.room, b = 1 - 0.42 * (1 - light.day) * (1 - Math.min(1, lit[id] || 0));
+      const id = g.dataset.room, b = 1 - 0.42 * (1 - (light.day ?? 0) * (shut[id] ? 0.15 : 1)) * (1 - Math.min(1, lit[id] || 0));
       g.style.filter = `brightness(${b.toFixed(3)})`;
     }
     // the lights on the front (the security lights, the lamp over the cars): their switches, when the node has them

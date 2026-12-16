@@ -462,8 +462,10 @@
               <select class="input" id="auto-when" name="when"></select>
               <input class="input" type="time" name="at" aria-label="Time" value="18:30">
               <input class="input" type="number" name="temp" aria-label="Temperature in °C" step="0.5" min="0" max="50" hidden>
+              <span class="f-unit" data-bind="autoUnit" hidden></span>
             </div>
             <div class="f-row f-quick" data-bind="autoQuick"></div>
+            <p class="f-hint" data-bind="autoReading" hidden></p>
             <label class="f-label" for="auto-output">Do</label>
             <div class="f-row">
               <select class="input" id="auto-output" name="output"></select>

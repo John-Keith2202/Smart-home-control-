@@ -109,8 +109,14 @@ are never sent to the node (no `set`, no `appliance`, not offered for automation
 - `automations`: rules the node keeps (in flash, so they survive a restart) and runs itself, so they
   work with every phone off. At most 8. `when` is one of `{"at":"HH:MM"}` (every day, node's local time),
   `{"above_c":N}` or `{"below_c":N}` (nodes with a sensor only; fires when the reading crosses N, and
-  again only after it has been 0.5 °C back on the other side). `then` is `{output, on}`. `by` is the
-  name of whoever added it. `last_run_ago_s` is missing until it has run.
+  again only after it has been 0.5 °C back on the other side), `{"above_pct":N}` or `{"below_pct":N}` (humidity;
+  3 % back, and it must stay past N for 10 s), `{"above_lux":N}` or `{"below_lux":N}` (the light sensor; 10 % back,
+  5 s steady), or `{"keep_lux":N}` (5-2000: keep the room at N lux with a light: a dimmer is turned up and down
+  until the sensor reads N ± 8 %; a plain light goes on below N and off once daylight alone gives N). `then` is
+  `{output, on}` (for `keep_lux` just `{output}`; `on` comes back `true`). Someone switching a `keep_lux` light
+  themselves takes over for 30 minutes: `taken_over_s` says how long is left, and `change.op` is `taken`, then
+  `resumed`. `by` is the name of whoever added it. `last_run_ago_s` is missing until it has run.
+  Humidity and lux rules need `PA_ENV_SENSORS` boards (home-node-s3); others answer with an error.
 - `light` (optional): the room's light sensor, `{ "sensor": "bh1750", "ok": true, "lux": 240, "dark_below_lux": 30,
   "light_above_lux": 80 }`. `lux` is only there while `ok`; `ok` turns `false` when the sensor hasn't answered for 5 s.
   The app's theme follows it: dark below `dark_below_lux`, light above `light_above_lux`, unchanged in between. While

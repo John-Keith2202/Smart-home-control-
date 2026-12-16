@@ -129,8 +129,13 @@ const voiceJson = () => ({
 // this terminal: d = dark room, l = bright room, m = in between (the theme stays as it was), u = unplug / plug back in.
 // LUX=250 sets where it starts; LUX=off starts unplugged (the app then follows the daylight outside).
 const light = { lux: Number(process.env.LUX) || 250, plugged: process.env.LUX !== 'off' };
+// what the sensor reads: the daylight (light.lux) plus the lights on in its room, each up to 150 lux, so "keep N lux"
+// automations have something to steer
+const isLamp = (o) => o.kind !== 'switch' || /light|lamp|strip|pendant/.test(o.id) || ['pendant', 'lamp', 'strip', 'rgblamp'].includes(o.fixture?.type);
+const measuredLux = () => light.lux + outputs.filter((o) => (o.room || 'living') === 'living' && o.on && isLamp(o))
+  .reduce((sum, o) => sum + 150 * (o.kind === 'switch' ? 1 : (o.level ?? 100) / 100), 0);
 const lightJson = (full) => ({
-  ok: light.plugged, ...(light.plugged ? { lux: Math.round(light.lux) } : {}),
+  ok: light.plugged, ...(light.plugged ? { lux: Math.round(measuredLux()) } : {}),
   ...(full ? { sensor: 'bh1750', dark_below_lux: 30, light_above_lux: 80 } : {}),
 });
 function setLight(lux, plugged = light.plugged) {
@@ -258,12 +263,18 @@ const whoIs = (socket) => people.find((x) => x.id === socket.cid)?.name || 'Some
 // Stored and run on the node, so they work with every phone off. Each remembers who added it.
 //   when: { at: "HH:MM" } every day at that time (node's local time)
 //         { above_c: 26 } / { below_c: 20 } when the temperature crosses it (nodes with a sensor; 0.5 °C hysteresis)
+//         { above_pct: 70 } / { below_pct: 35 } when the humidity crosses it (3 % hysteresis, 10 s steady)
+//         { above_lux: 800 } / { below_lux: 50 } when the light sensor crosses it (10 % hysteresis, 5 s steady)
+//         { keep_lux: 300 } keep the room at that light level with a light (then: { output }, no "on"): a dimmer is
+//                           turned up and down; a plain light goes on below it and off once daylight is enough.
+//                           Someone switching it by hand takes over for 30 minutes (taken_over_s in the list)
 //   then: { output: "lamp", on: true }
 const MAX_AUTOMATIONS = 8;
 const automations = [];  // { id, name, when, then, enabled, by, created, lastRun, armed, lastKey }
 let autoSeq = 0;
 const automationJson = (a) => ({ id: a.id, name: a.name, when: a.when, then: a.then, enabled: a.enabled, by: a.by,
-  created_ago_s: agoS(a.created), ...(a.lastRun ? { last_run_ago_s: agoS(a.lastRun) } : {}) });
+  created_ago_s: agoS(a.created), ...(a.lastRun ? { last_run_ago_s: agoS(a.lastRun) } : {}),
+  ...(a.overrideUntil > Date.now() ? { taken_over_s: Math.round((a.overrideUntil - Date.now()) / 1000) } : {}) });
 const broadcastAutomations = (change) => broadcast({ type: 'automations', automations: automations.map(automationJson), change });
 
 function checkAutomation(a) {
@@ -276,8 +287,18 @@ function checkAutomation(a) {
     const v = Number(w.above_c ?? w.below_c);
     if (v < 0 || v > 50) return { error: 'Temperature must be 0–50 °C' };
     when = Number.isFinite(w.above_c) ? { above_c: Math.round(v * 2) / 2 } : { below_c: Math.round(v * 2) / 2 };
-  } else return { error: 'Say when: a time ("at") or a temperature ("above_c" / "below_c")' };
+  } else if (Number.isFinite(w.above_pct) || Number.isFinite(w.below_pct)) {
+    if (VOICE) return { error: 'This board has no humidity sensor' };
+    const v = Number(w.above_pct ?? w.below_pct);
+    if (v < 0 || v > 100) return { error: 'Humidity must be 0-100 %' };
+    when = Number.isFinite(w.above_pct) ? { above_pct: Math.round(v) } : { below_pct: Math.round(v) };
+  } else if (Number.isFinite(w.above_lux) || Number.isFinite(w.below_lux) || Number.isFinite(w.keep_lux)) {
+    const keep = Number.isFinite(w.keep_lux), v = Number(w.keep_lux ?? w.above_lux ?? w.below_lux);
+    if (keep ? v < 5 || v > 2000 : v < 0 || v > 65000) return { error: keep ? 'The light level to keep must be 5-2000 lux' : 'Light must be 0-65000 lux' };
+    when = keep ? { keep_lux: Math.round(v) } : Number.isFinite(w.above_lux) ? { above_lux: Math.round(v) } : { below_lux: Math.round(v) };
+  } else return { error: 'Say when: a time ("at"), a temperature ("above_c" / "below_c"), humidity ("above_pct" / "below_pct") or light ("above_lux" / "below_lux" / "keep_lux")' };
   if (!outputs.some((o) => o.id === t.output)) return { error: `no output "${t.output}"` };
+  if (when.keep_lux !== undefined) return { name, when, then: { output: t.output, on: true } };
   if (typeof t.on !== 'boolean') return { error: 'Say whether to switch it on or off' };
   return { name, when, then: { output: t.output, on: t.on } };
 }
@@ -288,7 +309,7 @@ function onAutomation(socket, msg) {
     if (automations.length >= MAX_AUTOMATIONS) return { ok: false, error: `The node holds ${MAX_AUTOMATIONS} automations; remove one first` };
     const c = checkAutomation(msg.automation);
     if (c.error) return { ok: false, error: c.error };
-    const a = { id: `a${++autoSeq}`, ...c, enabled: true, by, created: Date.now(), lastRun: 0, armed: true, lastKey: '' };
+    const a = { id: `a${++autoSeq}`, ...c, enabled: true, by, created: Date.now(), lastRun: 0, armed: true, lastKey: '', steady: 0, lastLevel: -1, lastAdjust: 0, overrideUntil: 0 };
     if (!a.name) a.name = autoName(a);
     automations.push(a);
     log(`automation added by ${by}: ${a.name}`);
@@ -308,7 +329,7 @@ function onAutomation(socket, msg) {
   if (op === 'enable') {
     if (typeof msg.enabled !== 'boolean') return { ok: false, error: 'send "enabled": true or false' };
     a.enabled = msg.enabled;
-    if (a.enabled) a.armed = true;
+    if (a.enabled) Object.assign(a, { armed: true, steady: 0, overrideUntil: 0, lastLevel: -1 });
     log(`automation ${a.enabled ? 'resumed' : 'paused'} by ${by}: ${a.name}`);
     record(socket, { kind: 'automation', op, name: a.name, enabled: a.enabled });
     broadcastAutomations({ op, id: a.id, by, enabled: a.enabled });
@@ -318,7 +339,11 @@ function onAutomation(socket, msg) {
 }
 function autoName(a) {
   const out = outputs.find((o) => o.id === a.then.output)?.name || a.then.output;
-  const when = a.when.at ? `at ${a.when.at}` : a.when.above_c !== undefined ? `above ${a.when.above_c} °C` : `below ${a.when.below_c} °C`;
+  const w = a.when;
+  if (w.keep_lux !== undefined) return `${out} keeps ${w.keep_lux} lux`;
+  const when = w.at ? `at ${w.at}` : w.above_c !== undefined ? `above ${w.above_c} °C` : w.below_c !== undefined ? `below ${w.below_c} °C`
+    : w.above_pct !== undefined ? `above ${w.above_pct} % humidity` : w.below_pct !== undefined ? `below ${w.below_pct} % humidity`
+    : w.above_lux !== undefined ? `above ${w.above_lux} lux` : `below ${w.below_lux} lux`;
   return `${out} ${a.then.on ? 'on' : 'off'} ${when}`;
 }
 
@@ -329,7 +354,7 @@ function autoName(a) {
 // in the app only, until it's wired). Each remembers who added it.
 // firmware/home-node-s3 does the same, kept in flash; firmware/home-node doesn't take them yet (docs/API.md).
 const ROOM_IDS = ['living', 'dining', 'kitchen', 'garage', 'hall', 'bed1', 'bed2', 'bed3', 'bath'];
-const FIXTURE_TYPES = ['pendant', 'lamp', 'strip', 'rgblamp', 'vacuum', 'fan', 'socket'];
+const FIXTURE_TYPES = ['pendant', 'lamp', 'strip', 'rgblamp', 'vacuum', 'fan', 'socket', 'curtains'];
 const RGB_FIXTURES = ['rgblamp'];                        // these are colour lights: kind "rgb", three pins
 // output-capable pins: ESP32 (room node) without the strapping and flash pins; for the voice-light (ESP32-S3) an
 // assumed set beside the mic, relay, LED and BOOT pins (check the PCB before wiring)
@@ -453,27 +478,73 @@ function updateAppliance(socket, id, a) {
   return { ok: true };
 }
 
-// every second: time rules fire once in their minute; temperature rules fire when the reading crosses the line
+// every second: time rules fire once in their minute; temperature, humidity and light rules when the reading crosses
+// the line; "keep N lux" steers its light (the same as firmware/home-node/people_automations.h)
 function runAutomations() {
-  const now = new Date(), hm = now.toTimeString().slice(0, 5), today = now.toDateString();
+  const now = new Date(), hm = now.toTimeString().slice(0, 5), today = now.toDateString(), ms = Date.now();
+  const lux = light.plugged ? measuredLux() : NaN;
   for (const a of automations) {
     if (!a.enabled) continue;
-    let fire = false;
-    if (a.when.at) {
+    const w = a.when;
+    let fire = false, body = { on: a.then.on }, quiet = false;
+    if (w.at) {
       const key = `${today} ${hm}`;
-      if (hm === a.when.at && a.lastKey !== key) { a.lastKey = key; fire = true; }
-    } else if (!VOICE) {
-      const above = a.when.above_c !== undefined, line = above ? a.when.above_c : a.when.below_c;
-      const past = above ? temperature > line : temperature < line;
-      const back = above ? temperature < line - 0.5 : temperature > line + 0.5;
-      if (past && a.armed) { a.armed = false; fire = true; }
-      else if (back) a.armed = true;
+      if (hm === w.at && a.lastKey !== key) { a.lastKey = key; fire = true; }
+    } else if (w.keep_lux !== undefined) {
+      const o = outputs.find((x) => x.id === a.then.output);
+      if (!o || !Number.isFinite(lux)) continue;
+      const dim = o.kind !== 'switch', cur = dim ? (o.on ? o.level ?? 100 : 0) : (o.on ? 100 : 0), target = w.keep_lux;
+      if (a.lastLevel >= 0 && cur !== a.lastLevel) {
+        a.overrideUntil = ms + 30 * 60 * 1000; a.lastLevel = -1; a.steady = 0;
+        log(`automation ${a.name}: switched by hand, so it waits 30 minutes`);
+        broadcastAutomations({ op: 'taken', id: a.id });
+      }
+      if (a.overrideUntil) {
+        if (ms < a.overrideUntil) continue;
+        a.overrideUntil = 0;
+        broadcastAutomations({ op: 'resumed', id: a.id });
+      }
+      if (a.lastLevel < 0) a.lastLevel = cur;
+      let level = -1;
+      if (dim) {
+        if (ms - a.lastAdjust < 2000) continue;
+        const err = target - lux;
+        if (Math.abs(err) <= Math.max(3, target * 0.08)) continue;
+        let step = Math.max(-12, Math.min(12, Math.round(err / target * 30))) || (err > 0 ? 1 : -1);
+        let nl = Math.max(0, Math.min(100, cur + step));
+        if (cur === 0 && err > 0 && nl < 15) nl = 15;
+        if (err < 0 && nl < 8) nl = 0;
+        if (nl === cur) continue;
+        level = nl; a.lastAdjust = ms; quiet = cur > 0 && nl > 0;
+      } else if (cur === 0) {
+        a.steady = lux < target * 0.9 ? a.steady + 1 : 0;
+        if (a.steady >= 5) { level = 100; a.baseLux = lux; a.measureAt = ms + 3000; a.contrib = NaN; }
+      } else {
+        if (a.measureAt && ms >= a.measureAt) { a.contrib = Math.max(0, lux - a.baseLux); a.measureAt = 0; }
+        const bright = a.measureAt ? false : Number.isNaN(a.contrib ?? NaN) ? lux > target * 3 : lux - a.contrib > target * 1.15;
+        a.steady = bright ? a.steady + 1 : 0;
+        if (a.steady >= 10) level = 0;
+      }
+      if (level < 0) continue;
+      a.steady = 0; a.lastLevel = level; fire = true;
+      body = level === 0 ? { on: false } : dim ? { on: true, level } : { on: true };
+    } else {
+      const hum = w.above_pct !== undefined || w.below_pct !== undefined, lx = w.above_lux !== undefined || w.below_lux !== undefined;
+      if (VOICE && !lx) continue;
+      const v = hum ? humidity : lx ? lux : temperature;
+      if (!Number.isFinite(v)) continue;
+      const above = w.above_c !== undefined || w.above_pct !== undefined || w.above_lux !== undefined;
+      const line = w.above_c ?? w.below_c ?? w.above_pct ?? w.below_pct ?? w.above_lux ?? w.below_lux;
+      const band = hum ? 3 : lx ? Math.max(5, line * 0.1) : 0.5, need = hum ? 10 : lx ? 5 : 0;
+      const past = above ? v > line : v < line, back = above ? v < line - band : v > line + band;
+      if (past && a.armed) { a.steady = (a.steady || 0) + 1; if (a.steady > need) { a.armed = false; a.steady = 0; fire = true; } }
+      else { a.steady = 0; if (back) a.armed = true; }
     }
     if (fire) {
       a.lastRun = Date.now();
-      log(`automation ran: ${a.name}`);
-      applyCommand(a.then.output, { on: a.then.on }, 'automation', undefined, a.id);
-      broadcastAutomations({ op: 'ran', id: a.id });
+      if (!quiet) log(`automation ran: ${a.name}`);
+      applyCommand(a.then.output, body, 'automation', undefined, a.id);
+      if (!quiet) broadcastAutomations({ op: 'ran', id: a.id });
     }
   }
 }

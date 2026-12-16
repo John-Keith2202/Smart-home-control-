@@ -5,6 +5,7 @@ work ("not a command it knows" for every phrase). So this folder trains a small 
 firmware in `../../firmware/home-node-s3-tflite` runs it with TensorFlow Lite Micro, after "Hey Nova".
 
 ```
+enroll.py     teach the board a new person's voice, in one command: record through the board, retrain, flash (below)
 make_tts.py   the phrases (../luganda/phrases.txt) spoken by Meta's MMS Luganda TTS, 60 variations each → data/tts/
 prepare.py    3.5 s windows: speed, pitch, echo, mic colour, noise and Luganda chatter added; turned into the board's
               own features (audio_preprocessor_int8.tflite, run by the tflite-micro runtime) → data/features.npz
@@ -24,6 +25,33 @@ uv pip install --python .venv/bin/python --index-url https://download.pytorch.or
 uv pip install --python .venv/bin/python transformers
 ```
 
+## Teach it a new voice (enroll.py)
+
+The model understands the voices it was trained on best: it got good at Keith's voice because his takes, recorded
+through the board, are in its training. To do the same for anyone else, plug the board into this laptop by USB
+(mains off, no serial monitor open) and run:
+
+```sh
+.venv/bin/python enroll.py --speaker amina                 # every phrase x 5 takes (~20 min of speaking), then ~10 min
+.venv/bin/python enroll.py --speaker amina --only zikiza   # later: top up the phrases it still confuses
+```
+1. **Record**: "Hey Nova", wait for the beep, then the phrase it shows, through the board's own microphone. For each
+   take it prints what the board understood *before* training, and at the end the person's starting hit rate and
+   the phrases it got wrong (it offers 2 more takes of each).
+2. **Prepare** (`prepare.py`, ~1 min) and **train**: a fine-tune from the last training's weights (~10 min, 8 epochs).
+   The first time (no `model/kws.weights.h5` yet), or after `phrases.txt` changed, it trains from scratch (~50 min).
+   The report ends with each person's hit rate on their own held-out takes (every fifth take, never trained on).
+3. **Flash**: builds `../../firmware/home-node-s3-tflite` with the new model and `app-flash`es it.
+4. **Try it** (optional): a short live test with the new model.
+
+Every enrolled person is trained on together, so adding Amina doesn't make it forget Keith. Their recordings stay
+on this laptop in `data/real/<name>-board/` (not in git): they are voice recordings, so ask first, and delete
+the folder (then train again) if someone wants out. `--no-record` retrains with what's already recorded;
+`--no-flash` stops before flashing; `--full` trains from scratch.
+
+A speaker folder ending in `-heldout` (e.g. `data/real/visitor-heldout/`) is never trained on: use it to measure how
+the model does for a voice it has never heard.
+
 ## Data (in data/, not in git)
 
 | Folder | What | Used as |
@@ -35,8 +63,8 @@ uv pip install --python .venv/bin/python transformers
 | `makerere_keywords/<kw>/*.raw` | Makerere AI Lab, Agriculture Keywords Dataset (Mukiibi, Babirye, Katumba, Nakatumba-Nabende; [Zenodo 4347308](https://zenodo.org/records/4347308), CC BY 4.0): 129 Luganda words, ~40-80 speakers' takes each | "other speech" |
 | `neg_sentences/*.wav` | Makerere AI Lab, [Data4Good](https://github.com/AI-Lab-Makerere/Data4Good) validated Luganda sentences (CC0) | "other speech", and chatter behind the commands |
 
-Validation: every sixth TTS variation, every fifth real take (and one real speaker in five, once there are five),
-15 % of the rest. None of it is trained on.
+Validation: every sixth TTS variation, every fifth real take, every take of a `-heldout` speaker, 15 % of the rest.
+None of it is trained on.
 
 **Real voices matter most.** The TTS is one voice; the model will only be as good on people as the people it has
 heard. Get several Luganda speakers (men, women, young, old) to record, then `prepare.py` and `train.py` again:

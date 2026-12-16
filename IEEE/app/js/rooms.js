@@ -116,6 +116,29 @@
       at: (() => { const [hx, hy] = P(x1, 0.55, z + 0.6); return [hx + 0.55, hy - 0.2]; })(),
     };
   }
+  // motorised curtains in front of a window in a far wall ('x' is the wall x = 0, 'y' the wall y = 0), their outer
+  // edges at a0 and a1 along it and their heading at `top`. Two pleated panels hang from a rod; on (open) each one
+  // folds back towards its end of the rod, its pleats bunching deeper as it goes (css: .cur-panel, .cur-deep).
+  // Drawn behind the furniture (back), so a chair by the window stays in front of them.
+  const CUR_PLANE = 0.34;                // in front of the sill
+  function curtains(axis, a0, a1, top) {
+    const plane = axis === 'x' ? onPlaneX(CUR_PLANE) : onPlaneY(CUR_PLANE);
+    const W = (a1 - a0) / 2, v0 = 0.12, N = 7, pw = W / N;
+    let pleats = '', deep = '';
+    for (let i = 0; i < N; i++) {
+      const u0 = i * pw, um = u0 + pw * 0.55, u1 = u0 + pw;
+      pleats += `<path d="M ${n3(u0)} ${n3(top)} H ${n3(um)} V ${n3(v0 + 0.02)} Q ${n3((u0 + um) / 2)} ${n3(v0 - 0.07)} ${n3(u0)} ${n3(v0)} Z" style="fill:var(--m-curtain)"/>`
+        + `<path d="M ${n3(um)} ${n3(top)} H ${n3(u1)} V ${n3(v0)} Q ${n3((um + u1) / 2)} ${n3(v0 + 0.05)} ${n3(um)} ${n3(v0 + 0.02)} Z" style="fill:var(--m-curtain-r)"/>`;
+      deep += `<rect x="${n3(um - pw * 0.06)}" y="${n3(v0 + 0.03)}" width="${n3(pw * 0.3)}" height="${n3(top - v0 - 0.05)}" style="fill:var(--m-fold)"/>`;
+    }
+    const panel = `<g class="cur-panel">${pleats}<g class="cur-deep">${deep}</g>`
+      + `<rect x="0" y="${n3(top - 0.16)}" width="${n3(W)}" height="0.16" style="fill:var(--m-fold-r)"/></g>`;
+    const rod = `<rect x="${n3(a0 - 0.2)}" y="${n3(top + 0.02)}" width="${n3(a1 - a0 + 0.4)}" height="0.07" rx="0.035" style="fill:var(--m-rod)"/>`
+      + `<circle cx="${n3(a0 - 0.22)}" cy="${n3(top + 0.055)}" r="0.09" style="fill:var(--m-rod-r)"/><circle cx="${n3(a1 + 0.22)}" cy="${n3(top + 0.055)}" r="0.09" style="fill:var(--m-rod-r)"/>`;
+    const back = `<g transform="${plane}">${rod}<g transform="translate(${n3(a0)} 0)">${panel}</g><g transform="translate(${n3(a1)} 0) scale(-1 1)">${panel}</g></g>`;
+    const [hx, hy] = axis === 'x' ? P(CUR_PLANE, a1, top) : P(a1, CUR_PLANE, top);
+    return { back, at: axis === 'x' ? [hx - 0.45, hy - 0.45] : [hx + 0.45, hy - 0.45] };
+  }
   const notHouse = (ctx, s) => (ctx.house ? '' : s);
 
   // ------------------------------------------------------------------ the living room (5 × 5 m)
@@ -125,7 +148,7 @@
   const WIN = { y0: 2.4, y1: 5.6, z0: 1.8, z1: 4.4 };   // window in the left wall: 1.6 m wide, sill 0.9 m, head 2.2 m
   ROOMS.living = {
     name: 'Living room', floor: 0, at: [0, 10], w: 10, d: 10, floorMat: 'floor', gapsY: [[7.6, 9.4]],
-    sun: WIN,
+    sun: WIN, windows: [{ axis: 'x', a0: WIN.y0, a1: WIN.y1, z0: WIN.z0, z1: WIN.z1, sun: true }],
     shell(ctx) {
       let s = boards(10, 10);
       if (!ctx.house) {
@@ -233,6 +256,9 @@
         const p = pendant(4.7, 5.6, H, 3.0), [fx, fy] = P(4.7, 5.6, 0);
         return { pool: `<ellipse cx="${n3(fx)}" cy="${n3(fy)}" rx="4.2" ry="2.3" fill="url(#hn-glow)"/>`, body: p.body, at: p.at };
       } },
+      // the window's curtains, on a motor: on = open (folded back to the ends of the rod, where the room's own
+      // drawing has them gathered), off = drawn across the window
+      curtains: { opens: true, curtains: true, blocksSun: true, draw(ctx) { return ctx.house ? null : curtains('x', 1.75, 6.25, 4.8); } },
       // standing fan, 1.2 m tall with a 40 cm head
       fan: { draw() {
         const [bx, by] = P(8.8, 5.8, 0), [hx, hy] = P(8.8, 5.8, 2.4);
@@ -293,6 +319,7 @@
   // worktop at 0.9 m, 0.6 m deep; fridge 1.85 m; island 2.5 × 1 m with three stools
   ROOMS.kitchen = {
     name: 'Kitchen', floor: 0, at: [12, 0], w: 12, d: 10, floorMat: 'tile', gapsX: [[7.0, 8.8]],
+    windows: [{ axis: 'y', a0: 8.2, a1: 10.8, z0: 2.7, z1: 4.5 }],
     shell(ctx) {
       let s = tiles(12, 10, 2, 'tileLine');
       if (!ctx.house) {
@@ -588,6 +615,7 @@
   // ------------------------------------------------------------------ first floor
   ROOMS.bed1 = {
     name: 'Bedroom 1', floor: 1, at: [0, 0], w: 12, d: 10, floorMat: 'floor',
+    windows: [{ axis: 'y', a0: 9.3, a1: 11.5, z0: 1.9, z1: 3.9 }],
     shell(ctx) {
       let s = boards(12, 10);
       if (!ctx.house) s += windowIn('y', 9.3, 11.5, 1.9, 3.9) + skirting(12, 10);
@@ -681,7 +709,7 @@
   };
   ROOMS.bed3 = {
     name: 'Bedroom 3', floor: 1, at: [0, 10], w: 10, d: 10, floorMat: 'floor',
-    sun: { y0: 3.2, y1: 6.0, z0: 1.8, z1: 4.3 },
+    sun: { y0: 3.2, y1: 6.0, z0: 1.8, z1: 4.3 }, windows: [{ axis: 'x', a0: 3.2, a1: 6.0, z0: 1.8, z1: 4.3, sun: true }],
     shell(ctx) {
       let s = boards(10, 10);
       if (!ctx.house) s += windowIn('x', 3.2, 6.0, 1.8, 4.3) + skirting(10, 10);
@@ -714,6 +742,7 @@
   };
   ROOMS.bath = {
     name: 'Bathroom', floor: 1, at: [14, 10], w: 10, d: 10, floorMat: 'tileLight', gapsX: [[7.0, 8.8]],
+    windows: [{ axis: 'y', a0: 7.6, a1: 9.4, z0: 2.7, z1: 4.4 }],
     shell(ctx) {
       let s = tiles(10, 10, 1.6, 'tileLightLine');
       if (!ctx.house) {
@@ -752,7 +781,7 @@
     light: 'Ceiling light', lamp: 'Surround lighting', fan: 'Fan', dining_light: 'Pendant', kitchen_light: 'Island lights', hood: 'Cooker hood',
     kettle: 'Kettle', garage_door: 'Garage door', garage_light: 'Garage light', bed1_light: 'Bedside lamps', bed1_ac: 'Air conditioner',
     bed2_light: 'Ceiling light', bed2_lamp: 'Desk lamp', bed3_light: 'Ceiling light', bed3_ac: 'Air conditioner', bath_light: 'Bathroom light',
-    stair_lights: 'Step lights', nook_light: 'Nook LED strip', nook_lamps: 'Reading lights',
+    stair_lights: 'Step lights', nook_light: 'Nook LED strip', nook_lamps: 'Reading lights', curtains: 'Curtains',
   };
   for (const r of Object.values(ROOMS)) for (const [id, d] of Object.entries(r.devices)) d.label = LABELS[id] || id;
 
@@ -770,6 +799,7 @@
     vacuum: { label: 'Robot vacuum', kinds: ['switch'], group: 'appliance' },
     fan: { label: 'Fan', kinds: ['switch'], group: 'appliance' },
     socket: { label: 'Plug-in appliance', kinds: ['switch'], group: 'appliance' },
+    curtains: { label: 'Curtains', kinds: ['switch'], group: 'appliance', opens: true, hint: 'Tap the floor by the window the curtains go on' },
   };
   const clamp = (v, a, b) => Math.min(b, Math.max(a, Number(v) || 0));
   const RX = C * Math.SQRT2, RY = Math.SQRT1_2;   // a circle of radius 1 on the floor, as an ellipse on screen
@@ -873,6 +903,26 @@
         at: [hx + 1.05, hy - 0.55], house: true,
       };
     } };
+    // curtains: over the room's window nearest the spot (or, in a room without one, a window of their own on the
+    // nearer wall); on = open
+    if (f.type === 'curtains') {
+      const dist = (w) => (w.axis === 'x' ? Math.hypot(x, y - (w.a0 + w.a1) / 2) : Math.hypot(x - (w.a0 + w.a1) / 2, y));
+      const win = (r.windows || []).slice().sort((a, b) => dist(a) - dist(b))[0];
+      let axis, a0, a1, top, wall = '';
+      if (win) {
+        axis = win.axis; a0 = win.a0 - 0.45; a1 = win.a1 + 0.45; top = Math.min(H - 0.4, win.z1 + 0.45);
+      } else {
+        axis = alongX ? 'x' : 'y';
+        const len = axis === 'x' ? r.d : r.w, c = Math.max(Math.min(2.3, len / 2), Math.min(len - 2.3, axis === 'x' ? y : x));
+        a0 = Math.max(0.2, c - 1.9); a1 = Math.min(len - 0.2, c + 1.9); top = 4.75;
+        wall = windowIn(axis, a0 + 0.45, a1 - 0.45, 1.9, 4.3);
+      }
+      return { label: t.label, opens: true, curtains: true, blocksSun: !!win?.sun, draw(ctx) {
+        if (ctx.house) return null;
+        const c = curtains(axis, a0, a1, top);
+        return { back: wall + c.back, at: c.at };
+      } };
+    }
     if (f.type === 'socket') return { label: t.label, draw(ctx) {
       if (ctx.house) return null;
       const [cx, cy] = alongX ? P(0.02, y, 0.62) : P(x, 0.02, 0.62);
@@ -883,6 +933,8 @@
   }
   // the definition for an output in a room: the room's own drawing for its id, else its fixture
   const deviceOf = (o, r) => (r && r.devices[o.id]) || fixture(o, r);
+  // an output whose two states are open and closed (the garage door, curtains) rather than on and off
+  const opens = (o, r) => o.id === 'garage_door' || !!(o.fixture ? FIXTURES[o.fixture.type]?.opens : r?.devices?.[o.id]?.opens);
 
   // ------------------------------------------------------------------ the floors
   const FLOORS = [
@@ -892,5 +944,5 @@
   for (const [id, r] of Object.entries(ROOMS)) r.id = id;
   const ORDER = ['living', 'dining', 'kitchen', 'garage', 'hall', 'bed1', 'bed2', 'bed3', 'bath'];   // the rooms you can open, in tab order
 
-  window.Rooms = { ROOMS, FLOORS, ORDER, H, FIXTURES, fixture, deviceOf, boxWalls: null };
+  window.Rooms = { ROOMS, FLOORS, ORDER, H, FIXTURES, fixture, deviceOf, opens, boxWalls: null };
 })();

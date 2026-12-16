@@ -87,6 +87,10 @@ class Board:
 
     def send(self, text): os.write(self.fd, (text + "\n").encode())
 
+    def close(self):
+        try: os.close(self.fd)
+        except OSError: pass
+
     def take(self, seconds=9):
         """→ (window bytes, what it heard, p) or None"""
         dump, win = None, None
@@ -106,6 +110,7 @@ class Board:
 
 
 def record_board(a, spk, plan):
+    """→ [(phrase, what the board heard, p)] for every take kept"""
     b = Board(a.port)
     print("Waiting for the board...")
     for l in b.lines(4): pass
@@ -116,7 +121,7 @@ def record_board(a, spk, plan):
         b.send("dump on")
         if not any("dumping windows: on" in l for l in b.lines(3)):
             sys.exit("the board didn't answer \"dump on\": is it running the home-node-s3-tflite firmware, and the monitor closed?")
-    done, k = 0, 0
+    done, k, kept = 0, 0, []
     try:
         while k < len(plan):
             p = plan[k]
@@ -136,13 +141,14 @@ def record_board(a, spk, plan):
             d = os.path.join(HERE, "data", "real", spk + "-board", slug(p)); os.makedirs(d, exist_ok=True)
             f = os.path.join(d, f"{len(glob.glob(os.path.join(d, '*.wav'))):02d}.wav")
             with wave.open(f, "wb") as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE); w.writeframes(win)
-            done += 1; k += 1
+            done += 1; k += 1; kept.append((p, heard, pr))
             if key == "q": break
     except KeyboardInterrupt:
         print("\n(stopped)")
     finally:
-        b.send("dump off")
+        b.send("dump off"); b.close()
     print(f"\n{done} takes saved in data/real/{spk}-board/. Then: python prepare.py && python train.py")
+    return kept
 
 
 def main():

@@ -200,7 +200,11 @@
     return list;
   }
   function absorbAutomations(list) {
-    for (const a of list) { a.createdAt = back(a.created_ago_s); if (a.last_run_ago_s != null) a.lastRunAt = back(a.last_run_ago_s); }
+    for (const a of list) {
+      a.createdAt = back(a.created_ago_s);
+      if (a.last_run_ago_s != null) a.lastRunAt = back(a.last_run_ago_s);
+      if (a.taken_over_s != null) a.takenUntil = new Date(Date.now() + a.taken_over_s * 1000);   // "keep N lux": someone took over
+    }
     return list;
   }
 
@@ -332,6 +336,8 @@
     if (ch.op === 'add') addLog(`New automation ${quote(name)}`, `Added by ${ch.by}`, false, 'automation');
     else if (ch.op === 'remove') addLog(`Automation removed`, `${quote(name)}, by ${ch.by}`, false, 'automation');
     else if (ch.op === 'enable') addLog(`${quote(name)} ${ch.enabled ? 'resumed' : 'paused'}`, `By ${ch.by}`, false, 'automation');
+    else if (ch.op === 'taken') addLog(`${quote(name)} waits 30 minutes`, 'The light was switched by hand', false, 'automation');
+    else if (ch.op === 'resumed') addLog(`${quote(name)} is back in charge`, 'Keeping the light level again', false, 'automation');
   }
 
   // ------------------------------------------------------------------ commands
@@ -499,15 +505,16 @@
     trash: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/><path d="M10 11v5.5M14 11v5.5"/>',
     flood: '<path d="M3 4.5v7M3 8h2.5"/><path d="M5.5 5h9.5a2 2 0 0 1 2 2v3.5H5.5z"/><path d="M8 14l-1.5 5M11.5 14v5.5M15 14l1.5 5"/>',
     sconce: '<path d="M4 6v8M4 10h5"/><path d="M9 7.5h5l3 6H6z"/><path d="M8.5 16.5l-1 3M11.5 16.5v3.5M14.5 16.5l1 3"/>',
+    curtains: '<path d="M3 4h18"/><path d="M5 4v16h4c-.6-4.5.2-9 2-16M19 4v16h-4c.6-4.5-.2-9-2-16"/><path d="M7 8v8M17 8v8"/>',
     rgblamp: '<circle cx="12" cy="9" r="6"/><path d="M12 15v4.5M8 20.5h8"/><path d="M9.3 6.6A3.2 3.2 0 0 1 12 5.2"/>',
   };
   const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name] || ICON.plug}</svg>`;
   const GLYPH_FOR = { light: 'pendant', lamp: 'strip', fan: 'fan', dining_light: 'pendant', kitchen_light: 'pendant', hood: 'hood', kettle: 'kettle',
-    garage_door: 'garage', garage_light: 'strip', bed1_light: 'tablelamp', bed1_ac: 'ac', bed2_light: 'pendant', bed2_lamp: 'desklamp', bed3_light: 'pendant', bed3_ac: 'ac', bath_light: 'strip', stair_lights: 'stairs', nook_light: 'strip', nook_lamps: 'sconce', security_lights: 'flood', carport_light: 'flood' };
-  const FIXTURE_GLYPH = { pendant: 'pendant', lamp: 'floorlamp', strip: 'strip', rgblamp: 'rgblamp', vacuum: 'vacuum', fan: 'fan', socket: 'plug' };
+    garage_door: 'garage', garage_light: 'strip', bed1_light: 'tablelamp', bed1_ac: 'ac', bed2_light: 'pendant', bed2_lamp: 'desklamp', bed3_light: 'pendant', bed3_ac: 'ac', bath_light: 'strip', stair_lights: 'stairs', nook_light: 'strip', nook_lamps: 'sconce', security_lights: 'flood', carport_light: 'flood', curtains: 'curtains' };
+  const FIXTURE_GLYPH = { pendant: 'pendant', lamp: 'floorlamp', strip: 'strip', rgblamp: 'rgblamp', vacuum: 'vacuum', fan: 'fan', socket: 'plug', curtains: 'curtains' };
   const glyphOf = (o) => GLYPH_FOR[o.id] || (o.fixture && FIXTURE_GLYPH[o.fixture.type]) || (o.kind === 'dimmer' ? 'floorlamp' : 'bulb');
   // what a card's glyph glows like when it's on: warm for a light, teal for a fan or a vacuum, its colour for an RGB LED
-  const rowKind = (o) => (o.id === 'fan' || /_ac$/.test(o.id) || o.fixture?.type === 'fan' || o.fixture?.type === 'vacuum' ? 'fan' : o.kind);
+  const rowKind = (o) => (o.id === 'fan' || /_ac$/.test(o.id) || o.fixture?.type === 'fan' || o.fixture?.type === 'vacuum' || Rooms.opens(o, Rooms.ROOMS[Scene.roomOf(o)]) ? 'fan' : o.kind);
   // Anyone can add a device once the node is there. A node that stores them ("appliances" in features) keeps them
   // for every phone; on any other node they're kept on this phone (below: devices kept on this phone).
   const canAdd = () => !!S();
@@ -552,7 +559,7 @@
   // every output, room by room, each room in its arranged order
   const groupedOutputs = (outs = S()?.outputs || []) => AREAS.map((id) => [id, ordered(outs.filter((o) => roomOf(o) === id))]).filter(([, l]) => l.length);
   const roomOutputs = (id) => (S()?.outputs || []).filter((o) => roomOf(o) === id);
-  const stateWord = (o, on) => (o.id === 'garage_door' ? (on ? 'open' : 'closed') : on ? 'on' : 'off');
+  const stateWord = (o, on) => (Rooms.opens(o, ROOMS[roomOf(o)]) ? (on ? 'open' : 'closed') : on ? 'on' : 'off');
   const cap = (w) => w[0].toUpperCase() + w.slice(1);
   let roomId = 'living';             // the room the room view shows
   const inRoom = (id) => ROOMS[id].phrase || (/\d$/.test(ROOMS[id].name) ? ROOMS[id].name.toLowerCase() : `the ${ROOMS[id].name.toLowerCase()}`);   // "in bedroom 1", "in the kitchen"
@@ -1544,7 +1551,36 @@
   // ---- automations: kept and run on the node; each says who added it
   const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
   const outName = (id) => S()?.outputs.find((o) => o.id === id)?.name || id;
-  const whenText = (w) => (w.at != null ? `Every day at ${w.at}` : w.above_c != null ? `When it’s above ${nf1.format(w.above_c)}${NB}°C` : `When it’s below ${nf1.format(w.below_c)}${NB}°C`);
+  // the kinds of "when" (the node's protocol, docs/API.md): the key, the words in the form, the unit, and the sensor
+  const WHENS = {
+    at: { label: 'At a time' },
+    above: { key: 'above_c', label: 'Warmer than', unit: '°C', sensor: 'temp' },
+    below: { key: 'below_c', label: 'Cooler than', unit: '°C', sensor: 'temp' },
+    hum_above: { key: 'above_pct', label: 'More humid than', unit: '% humidity', sensor: 'humidity' },
+    hum_below: { key: 'below_pct', label: 'Drier than', unit: '% humidity', sensor: 'humidity' },
+    lux_below: { key: 'below_lux', label: 'Darker than', unit: 'lux', sensor: 'lux' },
+    lux_above: { key: 'above_lux', label: 'Brighter than', unit: 'lux', sensor: 'lux' },
+    keep: { key: 'keep_lux', label: 'Keep the room at', unit: 'lux', sensor: 'lux' },
+  };
+  const hasLux = () => !!S()?.light?.sensor && S().light.sensor !== 'none';
+  const sensorOn = (k) => (k === 'temp' || k === 'humidity' ? hasSensor() : k === 'lux' ? hasLux() : true);
+  const whenKind = (w) => Object.keys(WHENS).find((k) => WHENS[k].key && w[WHENS[k].key] != null) || 'at';
+  const whenValue = (w) => w[WHENS[whenKind(w)].key];
+  const unitText = (k, v) => (WHENS[k].unit === '°C' ? `${nf1.format(v)}${NB}°C` : `${nf0.format(v)}${NB}${WHENS[k].unit}`);
+  function whenText(w) {
+    const k = whenKind(w);
+    if (k === 'at') return `Every day at ${w.at}`;
+    if (k === 'keep') return `Keep the room at ${unitText(k, w.keep_lux)}`;
+    const words = { above: 'above', below: 'below', hum_above: 'above', hum_below: 'below', lux_below: 'darker than', lux_above: 'brighter than' }[k];
+    return k.startsWith('lux') ? `When it’s ${words} ${unitText(k, whenValue(w))}` : `When it’s ${words} ${unitText(k, whenValue(w))}`;
+  }
+  // what the room reads now, for the form's hint
+  function readingNow(sensor) {
+    if (sensor === 'lux') { const L = S()?.light; return L?.ok && Number.isFinite(L.lux) ? `${nf0.format(L.lux)}${NB}lux now` : 'the light sensor isn’t answering'; }
+    const se = S()?.sensors;
+    if (!se || se.temperature_c == null) return 'no reading yet';
+    return sensor === 'humidity' ? `${Math.round(se.humidity_pct)}${NB}% now` : `${nf1.format(se.temperature_c)}${NB}°C now`;
+  }
   function renderAutomations() {
     const list = bind('autos');
     if (!S()) { list.innerHTML = '<li class="empty-line" style="display:block">Waiting for the node.</li>'; return; }
@@ -1553,7 +1589,8 @@
     list.innerHTML = autos.map((a) => `
       <li data-id="${esc(a.id)}" data-enabled="${a.enabled}">
         <div class="a-name">${esc(a.name)}</div>
-        <div class="a-rule">${esc(whenText(a.when))} → <b>${esc(outName(a.then.output))} ${a.then.on ? 'on' : 'off'}</b></div>
+        <div class="a-rule">${esc(whenText(a.when))} → <b>${esc(outName(a.then.output))}${a.when.keep_lux != null ? '' : ` ${a.then.on ? 'on' : 'off'}`}</b>${
+          a.when.keep_lux != null ? ` <span class="a-note">${a.takenUntil > new Date() ? `switched by hand · back at ${esc(clock(a.takenUntil))}` : 'turned up and down as daylight changes'}</span>` : ''}</div>
         <div class="a-by"><span class="avatar" aria-hidden="true">${esc((a.by || '?')[0])}</span><span>Added by ${esc(a.by || 'someone')}, ${esc(dayTime(a.createdAt))}${a.lastRunAt ? ` · ran ${esc(dayTime(a.lastRunAt))}` : ''}</span></div>
         <div class="a-side">
           <input class="switch" type="checkbox" role="switch"${a.enabled ? ' checked' : ''} aria-label="${esc(a.name)}: ${a.enabled ? 'on' : 'paused'}">
@@ -1583,12 +1620,12 @@
   function openAutoForm() {
     if (!S()) return;
     const f = autoForm.elements;
-    f.when.innerHTML = '<option value="at">At a time</option>' + (hasSensor() ? '<option value="above">Warmer than</option><option value="below">Cooler than</option>' : '');
-    f.output.innerHTML = S().outputs.filter((o) => !o.local).map((o) => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('');   // the node runs them: not for what only this phone knows
+    f.when.innerHTML = Object.entries(WHENS).filter(([, w]) => sensorOn(w.sensor)).map(([k, w]) => `<option value="${k}">${esc(w.label)}</option>`).join('');
+    delete f.output.dataset.html;                       // filled by syncAutoForm: what the node has (not what only this phone knows)
     f.temp.value = comfortOf().max_c;
+    delete f.temp.dataset.kind;
     f.name.value = '';
-    bind('autoQuick').innerHTML = [['Sunset', Daylight.SUNSET], ['Sunrise', Daylight.SUNRISE], ['Bedtime', 23]]
-      .map(([label, h]) => `<button class="chip-btn" type="button" data-at="${hhmm(h)}">${label} ${hhmm(h)}</button>`).join('');
+    delete bind('autoQuick').dataset.for;               // its chips: filled by syncAutoForm
     f.at.value = hhmm(Daylight.SUNSET);
     bind('autoStatus').textContent = '';
     autoForm.hidden = false;
@@ -1597,26 +1634,65 @@
   }
   function closeAutoForm() { autoForm.hidden = true; bind('autoNew').focus(); }
   function formAutomation() {
-    const f = autoForm.elements, kind = f.when.value, temp = Number(f.temp.value);
-    const when = kind === 'at' ? { at: f.at.value } : kind === 'above' ? { above_c: temp } : { below_c: temp };
-    return { when, then: { output: f.output.value, on: f.on.value === 'on' } };
+    const f = autoForm.elements, kind = f.when.value, v = f.temp.value === '' ? NaN : Number(f.temp.value);
+    const when = kind === 'at' ? { at: f.at.value } : { [WHENS[kind].key]: v };
+    return { when, then: kind === 'keep' ? { output: f.output.value } : { output: f.output.value, on: f.on.value === 'on' } };
   }
+  // light levels people ask for (lux at the sensor), as one-tap choices
+  const LUX_PRESETS = [['Relaxing', 100], ['Living', 200], ['Reading', 400], ['Working', 500]];
   function syncAutoForm() {
-    const f = autoForm.elements, timed = f.when.value === 'at';
-    f.at.hidden = !timed; f.temp.hidden = timed; bind('autoQuick').hidden = !timed;
-    const a = formAutomation();
-    f.name.placeholder = `${outName(a.then.output)} ${a.then.on ? 'on' : 'off'} ${a.when.at ? `at ${a.when.at}` : a.when.above_c != null ? `above ${a.when.above_c} °C` : `below ${a.when.below_c} °C`}`;
+    const f = autoForm.elements, kind = f.when.value, w = WHENS[kind] || WHENS.at, timed = kind === 'at', keep = kind === 'keep';
+    f.at.hidden = !timed; f.temp.hidden = timed; f.on.hidden = keep;
+    bind('autoUnit').hidden = timed; bind('autoUnit').textContent = timed ? '' : w.unit;
+    // the number: its range, step and a sensible start for this kind (kept while the kind stays the same)
+    if (f.temp.dataset.kind !== kind && !timed) {
+      f.temp.dataset.kind = kind;
+      const R = { '°C': [0, 50, 0.5], '% humidity': [0, 100, 1], lux: keep ? [5, 2000, 5] : [0, 65000, 5] }[w.unit];
+      [f.temp.min, f.temp.max, f.temp.step] = R.map(String);
+      f.temp.setAttribute('aria-label', `${w.label} (${w.unit})`);
+      const L = S()?.light?.lux;
+      f.temp.value = w.unit === '°C' ? (kind === 'below' ? comfortOf().min_c : comfortOf().max_c)
+        : kind === 'hum_above' ? 70 : kind === 'hum_below' ? 35 : keep ? 300 : kind === 'lux_below' ? 50 : Math.max(500, Math.round((L || 0) * 1.5 / 50) * 50);
+    }
+    // "keep the room at": the lights only (a dimmer is turned up and down; a plain light switched)
+    const outs = S().outputs.filter((o) => !o.local && (!keep || isLight(o)));
+    const had = f.output.value;
+    const html = outs.map((o) => `<option value="${esc(o.id)}">${esc(o.name)}${keep && (o.kind === 'dimmer' || o.kind === 'rgb') ? ' (dims)' : ''}</option>`).join('');
+    if (f.output.dataset.html !== html) { f.output.innerHTML = html; f.output.dataset.html = html; if (outs.some((o) => o.id === had)) f.output.value = had; }
+    // quick choices: a time of day, or light levels; and what the sensor reads now
+    const quick = bind('autoQuick');
+    quick.hidden = !(timed || keep || kind.startsWith('lux'));
+    const wantQuick = timed ? 'at' : 'lux';
+    if (quick.dataset.for !== wantQuick) {
+      quick.dataset.for = wantQuick;
+      quick.innerHTML = timed
+        ? [['Sunset', Daylight.SUNSET], ['Sunrise', Daylight.SUNRISE], ['Bedtime', 23]].map(([label, h]) => `<button class="chip-btn" type="button" data-at="${hhmm(h)}">${label} ${hhmm(h)}</button>`).join('')
+        : LUX_PRESETS.map(([label, lx]) => `<button class="chip-btn" type="button" data-lux="${lx}">${label} ${lx}${NB}lux</button>`).join('');
+    }
+    bind('autoReading').hidden = timed;
+    bind('autoReading').textContent = timed ? '' : keep
+      ? `The room reads ${readingNow('lux')}. A dimmable light is turned up and down to hold this level; a plain one goes on below it and off once daylight is enough. Switching it yourself pauses it for 30 minutes.`
+      : `The sensor reads ${readingNow(w.sensor)}.`;
+    const a = formAutomation(), v = whenValue(a.when);
+    f.name.placeholder = keep ? `${outName(a.then.output)} keeps ${Number.isFinite(v) ? v : '…'} lux`
+      : `${outName(a.then.output)} ${a.then.on ? 'on' : 'off'} ${timed ? `at ${a.when.at}` : `${{ above: 'above', below: 'below', hum_above: 'above', hum_below: 'below', lux_below: 'below', lux_above: 'above' }[kind]} ${Number.isFinite(v) ? v : '…'} ${w.unit === '°C' ? '°C' : w.unit}`}`;
   }
   autoForm.addEventListener('input', syncAutoForm);
   autoForm.addEventListener('change', syncAutoForm);
-  bind('autoQuick').addEventListener('click', (e) => { const b = e.target.closest('[data-at]'); if (b) { autoForm.elements.at.value = b.dataset.at; syncAutoForm(); } });
+  bind('autoQuick').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-at], [data-lux]');
+    if (!b) return;
+    if (b.dataset.at) autoForm.elements.at.value = b.dataset.at; else autoForm.elements.temp.value = b.dataset.lux;
+    syncAutoForm();
+  });
   bind('autoNew').addEventListener('click', () => (autoForm.hidden ? openAutoForm() : closeAutoForm()));
   bind('autoCancel').addEventListener('click', closeAutoForm);
   autoForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const a = formAutomation(), status = bind('autoStatus');
     if (a.when.at !== undefined && !/^\d{2}:\d{2}$/.test(a.when.at)) { status.textContent = 'Pick a time.'; status.className = 'form-status err'; return; }
-    if (a.when.at === undefined && !Number.isFinite(a.when.above_c ?? a.when.below_c)) { status.textContent = 'Enter a temperature.'; status.className = 'form-status err'; return; }
+    if (a.when.at === undefined && !Number.isFinite(whenValue(a.when))) { status.textContent = `Enter the ${WHENS[autoForm.elements.when.value].unit === '°C' ? 'temperature' : WHENS[autoForm.elements.when.value].unit === 'lux' ? 'light level' : 'humidity'}.`; status.className = 'form-status err'; return; }
+    if (!a.then.output) { status.textContent = 'Pick what it switches.'; status.className = 'form-status err'; return; }
     a.name = autoForm.elements.name.value.trim() || autoForm.elements.name.placeholder;
     status.textContent = 'Saving on the node…'; status.className = 'form-status';
     try {
@@ -1746,7 +1822,7 @@
     if (c.value.startsWith('fit:')) { saveAppliance({ ...details, id: c.value.slice(4) }); return; }
     const type = c.value.slice(3);
     setAddStep('place');
-    bind('addHint').textContent = `Tap the floor where the ${FIXTURES[type].label.toLowerCase()} goes. Arrow keys and Enter work too.`;
+    bind('addHint').textContent = `${FIXTURES[type].hint || `Tap the floor where the ${FIXTURES[type].label.toLowerCase()} goes`}. Arrow keys and Enter work too.`;
     Scene.place(type, {
       onPlace: (x, y) => saveAppliance({ ...details, fixture: { type, x, y } }),
       onCancel: () => { setAddStep('details'); addForm.querySelector('input[name="what"]:checked')?.focus(); },
@@ -1962,7 +2038,7 @@
       def = Rooms.fixture({ id: o.id, fixture: { type, x: 3, y: 3 } }, { w: 6, d: 6 });
     }
     const d = def?.draw({ house: false, H: Rooms.H }) || {};
-    return { pool: d.pool, body: d.body };              // (not its wash over the room's walls: there are none here)
+    return { pool: d.pool, body: (d.back || '') + (d.body || '') };   // (not its wash over the room's walls: there are none here)
   }
   const r3 = (v) => Math.round(v * 1000) / 1000;
   const levelWord = (o) => (o.kind === 'switch' || !o.on ? '' : ` at ${o.level ?? 100} %`);

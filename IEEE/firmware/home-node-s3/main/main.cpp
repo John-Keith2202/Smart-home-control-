@@ -41,7 +41,7 @@ static const uint32_t SAMPLE_RATE = 16000;   // ESP-SR wants 16 kHz, 16-bit mono
 // ------------------------------------------------------------------ the outputs: board.h's, then the ones added from the app
 static const size_t MAX_OUTPUTS = CONFIG_COUNT + MAX_ADDED;
 static const char* const ROOM_IDS[] = {"living", "dining", "kitchen", "garage", "hall", "bed1", "bed2", "bed3", "bath"};
-static const char* const FIXTURE_TYPES[] = {"pendant", "lamp", "strip", "rgblamp", "vacuum", "fan", "socket"};
+static const char* const FIXTURE_TYPES[] = {"pendant", "lamp", "strip", "rgblamp", "vacuum", "fan", "socket", "curtains"};
 static const uint32_t RGB_LAMP_COLOR = 0xFF4FA3;   // an RGB lamp added from the app starts pink, as in the app
 static const uint8_t RGB_PINS[3] = {RGB_PIN_R, RGB_PIN_G, RGB_PIN_B};
 
@@ -64,7 +64,7 @@ struct Output {
   char id[25], name[41], room[8];
   char say[41];                // "turn on the <say>"; "" = not voice-controlled
   char addedBy[49];            // added from the app: by whom
-  char fixture[8];             // added and placed on the floor: one of FIXTURE_TYPES; "" if not
+  char fixture[12];            // added and placed on the floor: one of FIXTURE_TYPES; "" if not
   float fx, fy;                // where on the floor, in the room's half-metre units
 };
 static Output outputs[MAX_OUTPUTS];   // slots: the first CONFIG_COUNT are board.h's; a removed one stays empty
@@ -99,6 +99,7 @@ I2SClass i2s;
 AsyncWebServer server(80);
 AsyncWebSocket ws("/ws");
 
+#define PA_ENV_SENSORS                                  // automations on humidity and light (lux) too
 #include "../../home-node/people_automations.h"   // who's here, automations, the clock
 
 static String nodeId;
@@ -125,8 +126,13 @@ static int toneFromName(const char* s) {
   return -1;
 }
 
+// curtains: a servo on the output's pin, moved by curtainLoop()
+static bool isCurtains(const Output& o) { return !strcmp(o.fixture, "curtains") || !strcmp(o.id, "curtains"); }
+static const uint32_t SERVO_HZ = 50, SERVO_BITS = 14;
+
 static void writePin(const Output& o) {   // call with outMux held, or before the tasks start
   if (o.mood || o.pin < 0) return;           // signals.h shows the board's RGB LED; not wired yet
+  if (isCurtains(o)) return;                 // curtainLoop() turns the servo, slowly
   if (o.tones) return;                       // toneLoop() switches it (on, and the steps between tones)
   uint32_t maxDuty = (1u << PWM_BITS) - 1;
   if (o.kind == KIND_SWITCH) {
@@ -148,6 +154,7 @@ static void writePin(const Output& o) {   // call with outMux held, or before th
 // make an output's pins ready; false when the PWM channels ran out (a dimmer needs one, an RGB lamp three)
 static bool attachPins(const Output& o) {
   if (o.mood || o.pin < 0) return true;
+  if (isCurtains(o)) return ledcAttach(o.pin, SERVO_HZ, SERVO_BITS);   // a servo: 50 Hz pulses
   if (o.kind == KIND_SWITCH) { pinMode(o.pin, OUTPUT); return true; }
   if (o.kind == KIND_DIMMER) return ledcAttach(o.pin, PWM_FREQ_HZ, PWM_BITS);
   for (int k = 0; k < 3; k++) {
@@ -162,7 +169,7 @@ static void releasePins(const Output& o) {   // an output let go of its pins: dr
   int n = o.kind == KIND_RGB ? 3 : 1;
   for (int k = 0; k < n; k++) {
     int p = o.kind == KIND_RGB ? o.pins[k] : o.pin;
-    if (o.kind != KIND_SWITCH) ledcDetach(p);
+    if (o.kind != KIND_SWITCH || isCurtains(o)) ledcDetach(p);
     pinMode(p, OUTPUT);
     digitalWrite(p, LOW);
   }
@@ -171,6 +178,10 @@ static const char* noChannel(OutputKind kind) {
   return kind == KIND_RGB ? "Not enough PWM channels are left for an RGB lamp (it needs three): remove a dimmer or another RGB lamp"
                           : "No PWM channel is left for another dimmer: make it on-and-off, or remove a dimmer";
 }
+
+// Curtains move as the app draws them: from where they are towards open (on) or closed (off), over
+// CURTAIN_TRAVEL_MS, easing in and out. At start-up the servo's position isn't known, so it goes straight there.
+static void curtainLoop();
 
 static int findOutput(const char* id) {
   if (!id || !*id) return -1;
@@ -184,8 +195,8 @@ static bool isFan(const Output& o) {
 }
 static bool isLight(const Output& o) {   // what "all the lights" switches
   if (o.kind != KIND_SWITCH) return true;
-  if (!strcmp(o.fixture, "fan") || !strcmp(o.fixture, "socket") || !strcmp(o.fixture, "vacuum")) return false;
-  static const char* const NOT_LIGHTS[] = {"fan", "hood", "kettle", "garage_door"};
+  if (!strcmp(o.fixture, "fan") || !strcmp(o.fixture, "socket") || !strcmp(o.fixture, "vacuum") || !strcmp(o.fixture, "curtains")) return false;
+  static const char* const NOT_LIGHTS[] = {"fan", "hood", "kettle", "garage_door", "curtains"};
   for (const char* n : NOT_LIGHTS) if (!strcmp(o.id, n)) return false;
   size_t n = strlen(o.id);
   return !(n > 3 && !strcmp(o.id + n - 3, "_ac"));
@@ -262,6 +273,24 @@ static const char* autoOutputName(const char* id) { int i = findOutput(id); retu
 static void autoSwitch(const char* output, bool on, uint16_t rule) {
   int i = findOutput(output);
   if (i >= 0) setOutput(i, on, -1, -1, BY_AUTOMATION, nullptr, rule);
+}
+// humidity from the DHT, light from the BH1750; and what "keep N lux" needs to steer a light
+static bool autoHasHumidity() { return DHT_PIN >= 0; }
+static float autoHumidity() { return sensors::tempOk() ? sensors::humidity : NAN; }
+static bool autoHasLux() { return BH1750_SDA >= 0; }
+static float autoLux() { return sensors::luxOk() ? sensors::lux : NAN; }
+static int autoLevelOf(const char* id) {
+  HouseLock l;
+  int i = findOutput(id);
+  if (i < 0 || outputs[i].kind == KIND_SWITCH) return -1;
+  return outputs[i].on ? outputs[i].level : 0;
+}
+static bool autoIsOn(const char* id) { HouseLock l; int i = findOutput(id); return i >= 0 && outputs[i].on; }
+static void autoSetLevel(const char* output, int level, uint16_t rule) {
+  int i = findOutput(output);
+  if (i < 0) return;
+  if (outputs[i].kind == KIND_SWITCH || level <= 0) setOutput(i, level > 0, -1, -1, BY_AUTOMATION, nullptr, rule);
+  else setOutput(i, true, level, -1, BY_AUTOMATION, nullptr, rule);
 }
 
 // ------------------------------------------------------------------ voice commands, built from the outputs' "say"
@@ -980,8 +1009,61 @@ static void setupHttp() {
 // ------------------------------------------------------------------ Wi-Fi (joins in the background; voice and button work meanwhile)
 static bool joined = false;      // joined since the last startWifi() (after that, the Wi-Fi reconnects by itself)
 static bool ipWanted = false;    // "Hey Nova, connect to the internet": show the address once it's known
+static uint32_t lastRetry = 0;   // on its own network: when it last tried WIFI_SSID again
+
+// Wi-Fi news goes to the serial port and to the USB console (idf.py monitor), where it's easiest to see
+#define WLOG(fmt, ...) do { Serial.printf("[wifi] " fmt "\n", ##__VA_ARGS__); ESP_LOGW("homenode-wifi", fmt, ##__VA_ARGS__); } while (0)
+
+// why a join failed, in words, with what usually fixes it
+static const char* wifiHint(uint8_t r) {
+  switch (r) {
+    case WIFI_REASON_NO_AP_FOUND:
+      return "the network isn't in range: is the hotspot on, and on 2.4 GHz? (the ESP32-S3 can't see 5 GHz). The name is case-sensitive";
+    case WIFI_REASON_AUTH_FAIL: case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT: case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_MIC_FAILURE: case WIFI_REASON_802_1X_AUTH_FAILED:
+      return "the password was refused: check WIFI_PASSWORD in main/secrets.h (case-sensitive), then build and flash again";
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY: case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+    case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
+      return "the network's security isn't one the board can use: set the hotspot to WPA2-Personal (not WPA3-only)";
+    case WIFI_REASON_ASSOC_TOOMANY:
+      return "the hotspot is full: it has as many devices as it allows";
+    default: return "";
+  }
+}
+
+// once, the first time a join times out: is the network there at all, and how strong and secured is it?
+static void diagnoseWifi() {
+  WiFi.disconnect();                       // a scan can't run while a join is under way
+  delay(100);
+  int n = WiFi.scanNetworks();
+  if (n < 0) { WLOG("couldn't scan for networks"); return; }
+  int found = -1;
+  for (int k = 0; k < n; k++) if (WiFi.SSID(k) == WIFI_SSID) { found = k; break; }
+  if (found >= 0) {
+    WLOG("\"%s\" is in range: signal %d dBm, channel %d, security %d. So the password or the security type is the problem",
+                  WIFI_SSID, (int)WiFi.RSSI(found), (int)WiFi.channel(found), (int)WiFi.encryptionType(found));
+  } else {
+    WLOG("\"%s\" isn't among the %d networks in range (2.4 GHz only):", WIFI_SSID, n);
+    for (int k = 0; k < n && k < 12; k++) WLOG("  \"%s\"  %d dBm", WiFi.SSID(k).c_str(), (int)WiFi.RSSI(k));
+    WLOG("On a phone hotspot: turn it on, set its band to 2.4 GHz, and check the name matches exactly");
+  }
+  WiFi.scanDelete();
+}
 
 static void startWifi() {
+  static bool listening = false;
+  if (!listening) {                        // every failed join says why (once per reason, and again after 30 s)
+    listening = true;
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
+      static uint8_t lastReason = 0;
+      static uint32_t lastAt = 0;
+      uint8_t r = info.wifi_sta_disconnected.reason;
+      if (r == lastReason && millis() - lastAt < 30000) return;
+      lastReason = r; lastAt = millis();
+      const char* hint = wifiHint(r);
+      WLOG("not joined: %s (reason %u)%s%s", WiFi.disconnectReasonName((wifi_err_reason_t)r), (unsigned)r, *hint ? ": " : "", hint);
+    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  }
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);   // no modem sleep: with it the board answered pings in up to 1 s and the app timed out
   WiFi.setHostname(HOSTNAME);
@@ -989,11 +1071,27 @@ static void startWifi() {
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   wifiStartedAt = millis();
   joined = false;
-  Serial.printf("[wifi] joining \"%s\"\n", WIFI_SSID);
+  WLOG("joining \"%s\"", WIFI_SSID);
 }
 
 static void serviceWifi() {
-  if (apMode) return;
+  if (apMode) {
+    if (WiFi.status() == WL_CONNECTED) {        // a retry worked: close the setup network
+      WiFi.softAPdisconnect(true);
+      WiFi.mode(WIFI_STA);
+      WiFi.setSleep(false);
+      apMode = false;
+      joined = false;                           // announced just below, as a first join is
+    } else {
+      // try again now and then, but not while a phone is on the setup network (joining moves its channel)
+      if (millis() - lastRetry > WIFI_RETRY_MS && WiFi.softAPgetStationNum() == 0) {
+        lastRetry = millis();
+        WLOG("trying \"%s\" again", WIFI_SSID);
+        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      }
+      return;
+    }
+  }
   if (WiFi.status() == WL_CONNECTED) {
     if (!joined) {
       joined = true;
@@ -1002,18 +1100,23 @@ static void serviceWifi() {
         if (mdnsStarted) MDNS.addService("http", "tcp", 80);
       }
       String ip = WiFi.localIP().toString();
-      Serial.printf("[wifi] connected. App: http://%s or http://%s.local\n", ip.c_str(), HOSTNAME);
+      WLOG("connected. App: http://%s or http://%s.local", ip.c_str(), HOSTNAME);
       if (ipWanted) { ipWanted = false; matrix::showAddress(ip.c_str(), true); }
       else matrix::setWifi(matrix::WIFI_OK, ip.c_str());
     }
   } else if (!joined && millis() - wifiStartedAt > WIFI_CONNECT_TIMEOUT_MS) {
+    // its own network, so the app can still be reached; and it keeps trying WIFI_SSID meanwhile (a hotspot switched
+    // on after the board, or slow to answer, is joined as soon as it's there)
+    static bool diagnosed = false;
+    if (!diagnosed) { diagnosed = true; diagnoseWifi(); }
     apMode = true;
-    WiFi.disconnect(true);
-    WiFi.mode(WIFI_AP);
+    WiFi.mode(WIFI_AP_STA);
     WiFi.setSleep(false);
     WiFi.softAP(AP_SSID, AP_PASSWORD);
+    lastRetry = millis();
     String ip = WiFi.softAPIP().toString();
-    Serial.printf("[wifi] couldn't join. Connect to \"%s\" and open http://%s\n", AP_SSID, ip.c_str());
+    WLOG("couldn't join. Connect to \"%s\" and open http://%s (still trying \"%s\" every %u s)",
+                  AP_SSID, ip.c_str(), WIFI_SSID, (unsigned)(WIFI_RETRY_MS / 1000));
     if (ipWanted) { ipWanted = false; matrix::showAddress(ip.c_str(), false); }
     else matrix::setWifi(matrix::WIFI_OWN, ip.c_str());
   }
@@ -1027,7 +1130,7 @@ static void connectAndShowAddress() {
     matrix::showAddress(WiFi.localIP().toString().c_str(), true);
     return;
   }
-  Serial.printf("[wifi] asked to connect: joining \"%s\" again\n", WIFI_SSID);
+  WLOG("asked to connect: joining \"%s\" again", WIFI_SSID);
   if (apMode) { WiFi.softAPdisconnect(true); apMode = false; }
   WiFi.disconnect();
   ipWanted = true;
@@ -1307,6 +1410,7 @@ void loop() {
     if (saveDue) { saveDue = false; saveOutputs(); }
   }
   toneLoop();
+  curtainLoop();
   matrix::setVoice(voice::hearing, voice::deadline);
   matrix::loop();
   signals::loop();
@@ -1331,4 +1435,37 @@ void loop() {
   sensors::loop();
   pa::loop();
   delay(5);
+}
+
+static void curtainLoop() {
+  static float pos[MAX_OUTPUTS];          // 0 closed .. 1 open
+  static uint8_t state[MAX_OUTPUTS];      // 0 not known yet, 1 moving or just arrived, 2 at rest (pulses stopped)
+  static int16_t pinOf[MAX_OUTPUTS];
+  static uint32_t movedAt[MAX_OUTPUTS], last = 0;
+  uint32_t now = millis();
+  float step = last ? (float)(now - last) / CURTAIN_TRAVEL_MS : 0;
+  last = now;
+  auto write = [](int pin, float p) {
+    float e = p * p * (3 - 2 * p);         // eased: it starts and stops gently
+    float us = CURTAIN_PULSE_CLOSED_US + (CURTAIN_PULSE_OPEN_US - CURTAIN_PULSE_CLOSED_US) * e;
+    ledcWrite(pin, (uint32_t)(us * ((1u << SERVO_BITS) - 1) / (1000000.0f / SERVO_HZ)));
+  };
+  HouseLock l;
+  for (size_t i = 0; i < MAX_OUTPUTS; i++) {
+    const Output& o = outputs[i];
+    if (!o.used || o.pin < 0 || !isCurtains(o)) { state[i] = 0; continue; }
+    if (pinOf[i] != o.pin) { pinOf[i] = o.pin; state[i] = 0; }
+    float target = o.on ? 1.0f : 0.0f;
+    if (state[i] == 0) {
+      pos[i] = target; state[i] = 1; movedAt[i] = now;
+      write(o.pin, pos[i]);
+    } else if (pos[i] != target) {
+      pos[i] = target > pos[i] ? fminf(target, pos[i] + step) : fmaxf(target, pos[i] - step);
+      state[i] = 1; movedAt[i] = now;
+      write(o.pin, pos[i]);
+    } else if (!CURTAIN_HOLD && state[i] == 1 && now - movedAt[i] > 600) {
+      ledcWrite(o.pin, 0);                 // arrived: stop the pulses, so it doesn't hum or jitter
+      state[i] = 2;
+    }
+  }
 }

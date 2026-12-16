@@ -11,8 +11,11 @@ Sources (data/, not in git):
   ../luganda/clips/*/manifest.csv  sessions recorded with luganda.py test                    → phrases
   makerere_keywords/<kw>/*.raw  Makerere AI Lab Agriculture Keywords (Zenodo 4347308, CC BY 4.0) → other speech
   neg_sentences/*.wav         Makerere AI Lab Data4Good sentences (CC0)                       → other speech
-Every clip goes into one split: validation = TTS variations 50+, every fifth real take (and one real speaker in five, once there are 5),
-15 % of the rest.
+Every clip goes into one split: validation = one TTS variation in six, every fifth real take (NN.wav with NN % 5 == 4), and
+every take of a speaker whose folder ends in -heldout (to measure a voice the model has never heard); 15 % of the rest.
+Every other real speaker is trained on: that's what makes the board understand them (enroll.py).
+Each window also records where it came from (src: tts, other, silence, or the speaker's folder), so train.py can report
+how well the model does for each person.
     python prepare.py   →  data/features.npz"""
 import csv, glob, json, os, random, sys
 from multiprocessing import Pool
@@ -110,34 +113,35 @@ def babble_at(paths, rng):
 
 # ------------------------------------------------------------------ the clips
 def collect():
-    items = []                                                    # (path, label, split, copies)
+    items = []                                                    # (path, label, split, copies, src)
     rng = random.Random(42)
     for i, p in enumerate(PHRASES):
         for f in sorted(glob.glob(os.path.join(HERE, 'data', 'tts', slug(p), '*.wav'))):
             n = int(os.path.basename(f)[:3])
-            items.append((f, 2 + i, 'val' if n % 6 == 5 else 'train', AUG_POS))
+            items.append((f, 2 + i, 'val' if n % 6 == 5 else 'train', AUG_POS, 'tts'))
     speakers = sorted(os.listdir(os.path.join(HERE, 'data', 'real'))) if os.path.isdir(os.path.join(HERE, 'data', 'real')) else []
     for k, spk in enumerate(speakers):
         for i, p in enumerate(PHRASES):
             for f in glob.glob(os.path.join(HERE, 'data', 'real', spk, slug(p), '*.wav')):
                 take = int(os.path.basename(f)[:2]) if os.path.basename(f)[:2].isdigit() else 0
-                items.append((f, 2 + i, 'val' if (len(speakers) >= 5 and k % 5 == 4) or take % 5 == 4 else 'train',
-                              AUG_BOARD if spk.endswith('-board') else AUG_REAL))
+                items.append((f, 2 + i, 'val' if spk.endswith('-heldout') or take % 5 == 4 else 'train',
+                              AUG_BOARD if spk.endswith('-board') else AUG_REAL, spk))
     for man in glob.glob(os.path.join(HERE, '..', 'luganda', 'clips', '*', 'manifest.csv')):
         if 'synthetic' in man: continue
         for name, expected in csv.reader(open(man)):
             if expected in PHRASES:
-                items.append((os.path.join(os.path.dirname(man), name), 2 + PHRASES.index(expected), 'train', AUG_REAL))
+                items.append((os.path.join(os.path.dirname(man), name), 2 + PHRASES.index(expected), 'train', AUG_REAL,
+                              'clips/' + os.path.basename(os.path.dirname(man))))
     kw = sorted(glob.glob(os.path.join(HERE, 'data', 'makerere_keywords', '*', '*.raw')))
     rng.shuffle(kw)
-    for f in kw[:4500]: items.append((f, 1, 'val' if rng.random() < 0.15 else 'train', 1))
+    for f in kw[:4500]: items.append((f, 1, 'val' if rng.random() < 0.15 else 'train', 1, 'other'))
     sent = sorted(glob.glob(os.path.join(HERE, 'data', 'neg_sentences', '*.wav')))
-    for f in sent: items.append((f, 1, 'val' if rng.random() < 0.15 else 'train', 2))
+    for f in sent: items.append((f, 1, 'val' if rng.random() < 0.15 else 'train', 2, 'other'))
     return items, sent
 
 
 def work(job):
-    path, label, split, copies, seed, babble = job
+    path, label, split, copies, seed, babble, src = job
     rng = np.random.default_rng(seed)
     try: a = load(path)
     except Exception as e: return []
@@ -149,12 +153,12 @@ def work(job):
             w = np.zeros(WIN, np.int16)
             if shift >= 0: w[shift:shift + len(r)] = r[:WIN - shift]
             else: w[:len(r) + shift] = r[-shift:]
-            out.append((features(w), label, split))
+            out.append((features(w), label, split, src))
     for c in range(copies):
         if label == 1 and len(a) > WIN:                           # a sentence: a random 3 s of it
             s = rng.integers(0, len(a) - WIN + 1); x = a[s:s + WIN]
         else: x = augment(trim(a), rng, babble) if (label >= 2 or c > 0) else trim(a)
-        out.append((features(place(x, rng, babble)), label, split))
+        out.append((features(place(x, rng, babble)), label, split, src))
     return out
 
 
@@ -162,7 +166,7 @@ def run_job(job):
     if job[0] is None:                                            # silence and noise only
         rng = np.random.default_rng(job[4])
         w = noise(WIN, rng) * 10 ** (rng.uniform(-60, -20) / 20) if rng.random() < 0.7 else babble_at(job[5], rng) * 10 ** (rng.uniform(-50, -30) / 20)
-        return [(features(np.clip(w * 32767, -32768, 32767).astype(np.int16)), 0, job[2])]
+        return [(features(np.clip(w * 32767, -32768, 32767).astype(np.int16)), 0, job[2], 'silence')]
     return work(job)
 
 
@@ -170,20 +174,27 @@ if __name__ == '__main__':
     os.chdir(HERE)
     items, sent = collect()
     babble = sent[: len(sent) // 2]                               # chatter behind the commands (other half: examples)
-    jobs = [(p, l, s, c, 1000 + k, babble) for k, (p, l, s, c) in enumerate(items)]
+    jobs = [(p, l, s, c, 1000 + k, babble, src) for k, (p, l, s, c, src) in enumerate(items)]
     for k in range(1500):                                         # silence and noise only
-        jobs.append((None, 0, 'val' if k % 7 == 0 else 'train', 1, 50000 + k, babble))
+        jobs.append((None, 0, 'val' if k % 7 == 0 else 'train', 1, 50000 + k, babble, 'silence'))
     counts = {}
     for _, l, s, c, *_ in jobs: counts[(l, s)] = counts.get((l, s), 0) + c
     print(f'{len(jobs)} clips; examples per class (train/val):')
     for l, name in enumerate(LABELS):
         print(f'  {l:2d} {name:42s} {counts.get((l, "train"), 0):5d} {counts.get((l, "val"), 0):4d}')
 
-    X, y, split = [], [], []
-    with Pool(11) as pool:
+    speakers = sorted({src for *_, src in items if src not in ('tts', 'other')})
+    if speakers:
+        print('real speakers:')
+        for spk in speakers:
+            n = [(s, c) for _, _, s, c, src in items if src == spk]
+            print(f'  {spk:30s} {sum(1 for s, _ in n if s == "train"):4d} takes trained on, {sum(1 for s, _ in n if s == "val"):3d} kept for checking')
+
+    X, y, split, src = [], [], [], []
+    with Pool(min(11, os.cpu_count() or 1)) as pool:
         for k, res in enumerate(pool.imap_unordered(run_job, jobs, chunksize=8)):
-            for f, l, s_ in res: X.append(f); y.append(l); split.append(s_)
+            for f, l, s_, w_ in res: X.append(f); y.append(l); split.append(s_); src.append(w_)
             if k % 2000 == 0: print(f'  {k}/{len(jobs)}', flush=True)
-    X, y, split = np.stack(X), np.array(y, np.int16), np.array(split)
-    np.savez_compressed(os.path.join('data', 'features.npz'), X=X, y=y, split=split, labels=np.array(LABELS))
+    X, y, split, src = np.stack(X), np.array(y, np.int16), np.array(split), np.array(src)
+    np.savez_compressed(os.path.join('data', 'features.npz'), X=X, y=y, split=split, src=src, labels=np.array(LABELS))
     print(f'{len(X)} windows → data/features.npz  ({(split == "train").sum()} train, {(split == "val").sum()} validation)')

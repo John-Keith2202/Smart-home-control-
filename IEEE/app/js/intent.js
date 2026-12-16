@@ -29,6 +29,7 @@
     carport_light: ['carport lamp', 'carport light', 'carport lights', 'carport security lamp', 'carport floodlight', 'security lamp',
       'cars', 'lamp over the cars', 'light over the cars', 'lights over the cars', 'car park light', 'carport'],
     garage_door: ['garage door', 'garage gate'],
+    curtains: ['curtains', 'curtain', 'drapes', 'window curtains'],
   };
   // a part of a room with lights of its own: "the nook" is every light in it, "the nook light" only the strip
   const ZONES = {
@@ -42,7 +43,7 @@
     bed1: ['bedroom 1', 'first bedroom', 'main bedroom', 'master bedroom'], bed2: ['bedroom 2', 'second bedroom', 'attic', 'attic bedroom'],
     bed3: ['bedroom 3', 'third bedroom'], bath: ['bathroom', 'bath', 'toilet'],
   };
-  const RISKY = (o) => /garage_door|door|gate/.test(o.id);          // never switched by "everything": only when named
+  const RISKY = (o) => /garage_door|door|gate|curtain/.test(o.id) || o.fixture?.type === 'curtains';          // never switched by "everything": only when named
   const isLight = (o) => /light|lamp|strip|led|bulb|pendant/i.test(`${o.id} ${o.name}`) || o.kind === 'dimmer' || o.kind === 'rgb' || o.fixture?.type === 'pendant' || o.fixture?.type === 'lamp' || o.fixture?.type === 'strip';
   const sing = (w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
   const near = (a, b) => {                                          // one typo allowed in longer words
